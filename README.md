@@ -1,46 +1,68 @@
-# Video Yakalayıcı
+# Video Downloader
 
-Tampermonkey için IDM benzeri video yakalama ve indirme betiği. Sayfadaki videoyu bulur, parçalarını paralel indirir, ayrı gelen ses ve görüntüyü tarayıcı içinde tek dosyada birleştirir. Harici kütüphane ya da program gerektirmez.
+[![Release](https://img.shields.io/github/v/release/ataberkcemunal/video-downloader)](https://github.com/ataberkcemunal/video-downloader/releases)
+[![Install](https://img.shields.io/badge/Tampermonkey-install-5fe3b3)](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js)
 
-## Kurulum
+A Tampermonkey userscript that finds the videos on a page and downloads them with one click. It fetches segments in parallel and merges separate audio and video into a single MP4, entirely in the browser. No external libraries, no ffmpeg, no server.
 
-1. Tampermonkey'i kur. Chrome'da `chrome://extensions` → Tampermonkey → **Ayrıntılar** bölümünde **Kullanıcı komut dosyalarına izin ver** seçeneğini aç (eski sürümlerde sağ üstteki **Geliştirici modu**).
-2. [Betiği aç](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js) ve Tampermonkey ekranında **Yükle**'ye bas.
-3. Açık video sekmelerini yenile.
-4. İlk indirmede Tampermonkey başka bir alan adına erişim izni sorabilir; video sunucuları sayfadan farklı adreste olduğu için gereklidir.
+![Quality menu on a video](docs/menu.jpg)
 
-Güncellemeler otomatik gelir. Hemen almak için Tampermonkey menüsünden **Betik güncellemelerini denetle**'yi kullan.
+## Install
 
-## Kullanım
+1. Install [Tampermonkey](https://www.tampermonkey.net/). In Chrome, open `chrome://extensions` → Tampermonkey → **Details** and turn on **Allow User Scripts** (on older versions, turn on **Developer mode**).
+2. [**Install the script**](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js) and confirm in the Tampermonkey tab.
+3. Reload any open video tabs.
 
-- Farenle videonun üstüne gel, indirme simgesine bas: o video en yüksek kalitede iner. Halka ilerlemeyi gösterir; canlı kayıtta yeniden basınca kayıt biter.
-- Simgenin yanındaki okla o videonun kaliteleri açılır; birine basınca iner. İndirme sürerken aynı menüde hız, **Duraklat** ve **İptal** bulunur.
-- **Kayıt yerini sor**: yer seçtirir ve doğrudan diske yazar; 1–2 GB üstü videolarda aç.
-- **Diğer**: bağlantıyı veya yt-dlp komutunu kopyalama, oynatıcı akışından indirme, ayarlar.
-- Sağ alttaki düğme yalnızca indirme sürerken veya hata olduğunda görünür.
-- Tüm videoları bir arada görmek için Tampermonkey menüsünden **Video panelini aç**. Her satırda videonun o anki karesi ve süresi vardır; üstüne gelince sayfadaki video çerçevelenir, resme basınca sayfa oraya kayar. Bir videoyla eşleşmeyen bağlantılar en alttadır.
-- Benzer birkaç video varsa ve bağlantı kesin eşleşmiyorsa betik tahmin etmez; videoyu oynatıcının kendi akışından, o an oynayan kalitede alır.
+Tampermonkey keeps the script up to date. On the first download it may ask for access to another domain, because video files are usually served from a separate host.
 
-## Desteklenenler
+> The script's interface is currently in Turkish. English meanings are given below.
 
-| Tür | Durum |
+## Usage
+
+- **Download:** hover over a video and click the download icon. The ring shows progress.
+- **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, *Duraklat* (Pause) and *İptal* (Cancel).
+- **Large files:** turn on *Kayıt yerini sor* (Ask where to save) to write straight to disk. Recommended above 1–2 GB.
+- **More options:** *Diğer* (More) copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
+- **See every video:** choose *Video panelini aç* (Open video panel) from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
+
+![Video panel with live thumbnails](docs/panel.jpg)
+
+## Supported formats
+
+| Source | Output |
 |---|---|
-| MP4, WebM, MOV, MKV… doğrudan dosya | Paralel parçalı indirme, özgün biçim |
-| HLS (m3u8): TS, fMP4, AES-128, ayrı ses, canlı | MP4 |
-| DASH (mpd): MP4 ve WebM, tek dosya veya parçalı | MP4 |
-| MSE / `blob:` oynatıcılar | MP4 |
-| WebRTC ve diğerleri | Gerçek zamanlı kayıt |
-| TS içinde HEVC, AC-3, MP3 | Dönüştürülmeden `.ts` |
-| DRM (Widevine, PlayReady, FairPlay) | **Desteklenmez**, bilerek |
+| Direct files (MP4, WebM, MOV, MKV…) | Original file |
+| HLS (`.m3u8`): TS, fMP4, AES-128, separate audio, live | MP4 |
+| DASH (`.mpd`): MP4 and WebM | MP4 |
+| `blob:` players built on Media Source Extensions | MP4 |
+| Other playing video, such as WebRTC | Real-time recording |
+| HEVC, AC-3 or MP3 inside MPEG-TS | Original `.ts` |
+| DRM (Widevine, PlayReady, FairPlay) | Not supported, by design |
 
-## Sınırlar
+## Limitations
 
-- VP9/AV1/Opus içeren MP4'ler VLC ve Chrome'da açılır, QuickTime'da açılmayabilir.
-- Oynatıcısı Web Worker içinde çalışan sitelerde akış yakalanamaz; gerçek zamanlı kayıt önerilir.
-- AES-128 akışlar yalnızca HTTPS sayfalarda çözülür. Canlı DASH yalnızca oynatıcı akışı üzerinden kaydedilir.
-- iframe'de bulunan video adresleri üst sayfanın paneline `postMessage` ile iletilir; üst sayfa bu adresleri görebilir.
-- Yalnızca indirme hakkın olan içerikte kullan.
+- Tested in Chrome only. Firefox and Safari are untested.
+- MP4 files containing VP9, AV1 or Opus play in VLC and Chrome but may not open in QuickTime.
+- When several similar videos make a match uncertain, the script saves the player's own stream at the quality currently playing instead of guessing.
+- Streams from players that run inside a Web Worker cannot be captured, only recorded in real time.
+- AES-128 streams need an HTTPS page. Live DASH can only be saved from the player's stream.
+- Video addresses found inside an iframe are passed to the top page, which can read them.
 
-## Geliştirme
+Only download content you have the right to save.
 
-`npm install && npm test` (Node 20+, ffmpeg ve Google Chrome gerekir). Tek test: `node tests/run.mjs hls-aes`.
+## Development
+
+The script is one file with no build step: [`src/video-yakalayici.user.js`](src/video-yakalayici.user.js).
+
+```sh
+npm install
+npm test
+```
+
+Tests need Node 20+, ffmpeg and Google Chrome. They run the script in a real browser against generated streams, then check frame count, duration and audio/video sync with ffprobe. To run a single test: `node tests/run.mjs hls-aes`.
+
+Updates reach users only when `@version` increases, so bump it together with `version` in `package.json`.
+
+## Credits
+
+Screenshots show [Big Buck Bunny](https://peach.blender.org/), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

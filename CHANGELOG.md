@@ -1,20 +1,40 @@
 # Changelog
 
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
+
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
-- Doğrudan dosya, HLS, DASH, MSE ve gerçek zamanlı kayıt desteğiyle ilk sürüm.
-- Tarayıcı içinde TS/fMP4/WebM → MP4 birleştirme, duraklat/devam, diske doğrudan yazma.
-- GitHub üzerinden otomatik güncelleme.
-- Tampermonkey menüsünden açılan, canlı küçük resimli ve sayfadaki videoyu çerçeveleyen kompakt panel.
-- Videonun üstünde açılan mini menü: kalite, ses izi, ilerleme, ayarlar.
+- Compact video panel, opened from the Tampermonkey menu, with live thumbnails. Hovering over a row highlights that video on the page.
+
+## [1.2.0] - 2026-12-24
+
+### Added
+- Automatic updates from GitHub.
+- Menu on each video for quality, audio track, progress and settings.
 
 ### Changed
-- Yeni ince çizgili simge ve buzlu cam görünümü.
-- Videonun üstündeki düğme yalnızca simge; tıklayınca panel açmadan o videoyu indirir ve ilerlemeyi üzerinde gösterir.
-
-### Fixed
-- Sayfa veya iç alan kaydırılınca düğmenin videodan ayrılması.
+- New icon and a smaller translucent button.
 
 ### Removed
-- Sağ alttaki büyük panel.
+- The large corner panel.
+
+## [1.1.0] - 2026-12-24
+
+### Changed
+- The button on a video now downloads that video directly and shows progress in place.
+
+### Fixed
+- The button drifting away from the video while scrolling.
+
+## [1.0.0] - 2026-12-23
+
+### Added
+- Capture of direct files, HLS, DASH and Media Source Extensions streams, plus real-time recording.
+- In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
+- Pause, resume, retry and direct-to-disk saving.
+
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.3.0

@@ -1,0 +1,6 @@
+node_modules/
+src/video-yakalayici.user.js
+tests/.media/
+tests/.out/
+package-lock.json
+*.md

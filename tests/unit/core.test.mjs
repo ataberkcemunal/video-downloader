@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isPrivateHost, sameSite, siteOf } from '../../src/core/site.js';
+import { readText, safeName } from '../../src/core/util.js';
+import { pool, Task, tasks } from '../../src/core/tasks.js';
+import { extOfMime } from '../../src/core/sinks.js';
+import { saveSetting, setDisabled, settings } from '../../src/settings.js';
+
+test('cookies are shared only inside one registrable domain', () => {
+  assert.equal(siteOf('cdn.video.example.com'), 'example.com');
+  assert.ok(sameSite('www.site.com.tr', 'cdn.site.com.tr'));
+  for (const [a, b] of [
+    ['evil.com.tr', 'bank.com.tr'],
+    ['evil.co.uk', 'bank.co.uk'],
+    ['a.github.io', 'b.github.io'],
+    ['10.0.1.1', '192.168.1.1'],
+    ['evil.com', 'bank.com'],
+  ])
+    assert.ok(!sameSite(a, b), `${a} / ${b}`);
+});
+test('private network hosts are recognised', () => {
+  for (const h of [
+    'localhost',
+    '127.0.0.1',
+    '10.1.2.3',
+    '172.16.0.1',
+    '192.168.1.1',
+    '169.254.169.254',
+    '[::1]',
+    '[fd00::1]',
+    'nas.local',
+    'router',
+  ])
+    assert.ok(isPrivateHost(h), h);
+  for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '[2606:4700::1]']) assert.ok(!isPrivateHost(h), h);
+});
+test('file names are valid on every platform and fit the byte limit', () => {
+  assert.equal(safeName('a/b:c?"d"'), 'a b c d');
+  assert.equal(safeName('CON'), '_CON');
+  assert.equal(safeName('...'), 'video');
+  assert.equal(safeName(''), 'video');
+  assert.ok(Buffer.byteLength(safeName('視'.repeat(300))) <= 200);
+  assert.ok(Buffer.byteLength(safeName('😀'.repeat(300))) <= 200);
+});
+test('extensions come from the MIME type', () => {
+  assert.equal(extOfMime('video/webm; codecs="vp9"'), 'webm');
+  assert.equal(extOfMime('video/quicktime'), 'mov');
+  assert.equal(extOfMime('application/octet-stream'), '');
+});
+test('readText stops an endless response at the limit', async () => {
+  let cancelled = false;
+  const endless = new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1000)), cancel: () => void (cancelled = true) });
+  assert.equal(await readText(new Response(endless), 10000), null);
+  assert.ok(cancelled);
+  assert.equal(await readText(new Response('çok kısa'), 10000), 'çok kısa');
+});
+test('settings survive corrupt storage and writes from another tab', () => {
+  GM_setValue('settings', { threads: 999, mseLimitMB: 'x', askWhere: 1, disabled: ['a.com'] });
+  saveSetting({ askWhere: true });
+  assert.deepEqual(GM_getValue('settings'), { threads: 16, askWhere: true, mse: true, mseLimitMB: 1024, disabled: ['a.com'] });
+  setDisabled('b.com', true);
+  assert.deepEqual(settings.disabled, ['a.com', 'b.com']);
+  setDisabled('a.com', false);
+  assert.deepEqual(GM_getValue('settings').disabled, ['b.com']);
+});
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+test('pool keeps order and stops starting work after a failure', async () => {
+  saveSetting({ threads: 2 });
+  const out = [];
+  await pool(
+    new Task('ok'),
+    [3, 1, 2],
+    (n) => wait(n * 5).then(() => n),
+    async (_, v) => void out.push(v),
+  );
+  assert.deepEqual(out, [3, 1, 2]);
+  let started = 0;
+  const work = async (n) => {
+    started++;
+    await wait(1);
+    if (n === 2) throw new Error('boom');
+  };
+  await assert.rejects(
+    pool(
+      new Task('bad'),
+      Array.from({ length: 100 }, (_, i) => i),
+      work,
+      async () => {},
+    ),
+    /boom/,
+  );
+  const at = started;
+  await wait(40);
+  assert.equal(started, at);
+  assert.ok(started < 20);
+});
+test('cancel interrupts the retry delay', async () => {
+  const task = new Task('c');
+  const old = globalThis.GM_xmlhttpRequest;
+  globalThis.GM_xmlhttpRequest = (o) => {
+    setTimeout(() => o.onload({ status: 503 }), 0);
+    return { abort() {} };
+  };
+  const run = task.get('http://cdn.example/x.ts'); // http on an https page goes straight to GM
+  await wait(30);
+  const t = Date.now();
+  task.cancel();
+  await assert.rejects(run);
+  assert.ok(Date.now() - t < 200);
+  assert.equal(task.status, 'cancel');
+  globalThis.GM_xmlhttpRequest = old;
+  tasks.length = 0;
+});

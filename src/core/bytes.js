@@ -11,7 +11,10 @@ export const cat = (parts) => {
   for (const p of parts) n += p.length;
   const out = new Uint8Array(n);
   n = 0;
-  for (const p of parts) { out.set(p, n); n += p.length; }
+  for (const p of parts) {
+    out.set(p, n);
+    n += p.length;
+  }
   return out;
 };
 export const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);

@@ -46,24 +46,37 @@ The interface is in Turkish when the browser language is Turkish, and in English
 - When several similar videos make a match uncertain, the script saves the player's own stream at the quality currently playing instead of guessing.
 - Streams from players that run inside a Web Worker cannot be captured, only recorded in real time.
 - AES-128 streams need an HTTPS page. Live DASH can only be saved from the player's stream.
-- Video addresses found inside an iframe are passed to the top page, which can read them.
+- On plain HTTP pages, video addresses found inside an iframe are passed to the top page unencrypted. On HTTPS they are encrypted.
+- The script never sends requests that bypass CORS to private network addresses from a public site.
 
 Only download content you have the right to save.
 
 ## Development
 
-The script is one file with no build step: [`src/video-yakalayici.user.js`](src/video-yakalayici.user.js).
+The source is split into modules in `src/`. Rollup bundles them into [`src/video-yakalayici.user.js`](src/video-yakalayici.user.js), the file users install. Do not edit the bundle by hand.
+
+| Path | Contents |
+|---|---|
+| `src/metadata.txt` | Userscript header; the version comes from `package.json` |
+| `src/main.js` | Startup and Tampermonkey menu |
+| `src/hooks.js`, `src/scan.js`, `src/frames.js`, `src/capture.js` | Finding videos: network, DOM, iframes, Media Source |
+| `src/items.js`, `src/actions.js`, `src/download.js` | Matching videos to streams and downloading them |
+| `src/manifest/`, `src/media/` | HLS and DASH parsers, demuxers and the MP4 writer |
+| `src/core/` | Requests, tasks, file output, shared helpers |
+| `src/ui/` | Button, menu and panel |
 
 ```sh
 npm install
-npm test
+npm run build      # bundle the script
+npm run check      # lint, types, bundle, version, translations, unit tests
+npm test           # everything above plus the browser tests
 ```
 
-Tests need Node 20+, ffmpeg and Google Chrome. They run the script in a real browser against generated streams, then check frame count, duration and audio/video sync with ffprobe. To run a single test: `node tests/run.mjs hls-aes`.
+Tests need Node 20.19+, ffmpeg and Google Chrome. The browser tests run the bundled script against generated streams, then check frame count, duration and audio/video sync with ffprobe. To run a single test: `node tests/run.mjs hls-aes`.
 
 User-facing strings are written as `L('Turkish', 'English')`; `npm run check` fails if one is left untranslated.
 
-Updates reach users only when `@version` increases, so bump it together with `version` in `package.json`.
+Updates reach users only when the version increases, so bump `version` in `package.json` and run the build.
 
 ## Credits
 

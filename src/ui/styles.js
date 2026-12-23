@@ -57,5 +57,9 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
 input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
+.toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
+@media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
+@media print{.r{display:none}}
 [hidden]{display:none!important}`;

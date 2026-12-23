@@ -3,7 +3,13 @@ import { L, W, nativeCreateURL, nativeRevokeURL } from './env.js';
 
 // Bellek hedefi: parçaları Blob'a çevirir; Chrome büyük Blob'ları diske taşır.
 export class BlobSink {
-  constructor() { this.head = null; this.blobs = []; this.pend = []; this.pendSize = 0; this.pos = 0; }
+  constructor() {
+    this.head = null;
+    this.blobs = [];
+    this.pend = [];
+    this.pendSize = 0;
+    this.pos = 0;
+  }
   async write(u8) {
     if (!this.head) this.head = u8.slice();
     else {
@@ -13,30 +19,73 @@ export class BlobSink {
     }
     this.pos += u8.length;
   }
-  flush() { if (this.pend.length) this.blobs.push(new Blob(this.pend)); this.pend = []; this.pendSize = 0; }
-  async patch(pos, u8) { this.head.set(u8, pos); } // Yalnızca ilk yazılan blok yamanır.
+  flush() {
+    if (this.pend.length) this.blobs.push(new Blob(this.pend));
+    this.pend = [];
+    this.pendSize = 0;
+  }
+  async patch(pos, u8) {
+    this.head.set(u8, pos);
+  } // Yalnızca ilk yazılan blok yamanır.
   async close(name, mime) {
     this.flush();
     saveBlob(new Blob([this.head || zeros(0), ...this.blobs], { type: mime }), name);
   }
-  async abort() { this.blobs = []; this.pend = []; }
+  async abort() {
+    this.head = null;
+    this.blobs = [];
+    this.pend = [];
+  }
 }
 // Disk hedefi: kullanıcının seçtiği dosyaya akıtır, bellek kullanmaz.
 export class FileSink {
+  w = null;
+  pos = 0;
   static async pick(name) {
     const ext = name.split('.').pop();
-    const handle = await W.showSaveFilePicker({ suggestedName: name, types: [{ description: L('Medya', 'Media'), accept: { [mimeOf(ext)]: [`.${ext}`] } }] });
+    const handle = await W.showSaveFilePicker({
+      suggestedName: name,
+      types: [{ description: L('Medya', 'Media'), accept: { [mimeOf(ext)]: [`.${ext}`] } }],
+    });
     const s = new FileSink();
     s.w = await handle.createWritable();
-    s.pos = 0;
     return s;
   }
-  async write(u8) { await this.w.write(u8); this.pos += u8.length; }
-  async patch(pos, u8) { await this.w.write({ type: 'write', position: pos, data: u8 }); }
-  async close() { await this.w.close(); }
-  async abort() { try { await this.w.abort(); } catch { /* zaten kapalı */ } }
+  async write(u8) {
+    await this.w.write(u8);
+    this.pos += u8.length;
+  }
+  async patch(pos, u8) {
+    await this.w.write({ type: 'write', position: pos, data: u8 });
+  }
+  async close() {
+    await this.w.close();
+  }
+  async abort() {
+    try {
+      await this.w.abort();
+    } catch {
+      /* zaten kapalı */
+    }
+  }
 }
-export const mimeOf = (ext) => ({ mp4: 'video/mp4', webm: 'video/webm', ts: 'video/mp2t', m4a: 'audio/mp4', mp3: 'audio/mpeg', aac: 'audio/aac', mkv: 'video/x-matroska', mov: 'video/quicktime' }[ext] || 'application/octet-stream');
+const MIMES = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  ts: 'video/mp2t',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  ogv: 'video/ogg',
+  mkv: 'video/x-matroska',
+  mov: 'video/quicktime',
+};
+export const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
+export const extOfMime = (mime = '') => {
+  const m = mime.split(';')[0].trim().toLowerCase();
+  return Object.keys(MIMES).find((k) => MIMES[k] === m) || '';
+};
 export function saveBlob(blob, name) {
   const url = nativeCreateURL(blob);
   const a = document.createElement('a');

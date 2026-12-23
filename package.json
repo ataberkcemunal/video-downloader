@@ -1,11 +1,21 @@
 {
   "name": "video-downloader",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Tampermonkey userscript that captures and downloads web videos",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
-    "build": "rollup -c --silent"
+    "build": "rollup -c --silent",
+    "format": "prettier --write .",
+    "lint": "eslint . && prettier --check --log-level warn .",
+    "typecheck": "tsc -p .",
+    "check": "npm run -s lint && npm run -s typecheck && node tests/check-build.mjs && node tests/check-version.mjs && node tests/check-i18n.mjs && npm run -s test:unit",
+    "test:unit": "node --import ./tests/unit/setup.mjs --test \"tests/unit/*.test.mjs\"",
+    "test:e2e": "sh tests/fixtures.sh && node tests/run.mjs",
+    "test": "npm run -s check && npm run -s test:e2e"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -15,6 +25,7 @@
     "globals": "^17.15.1",
     "hls.js": "^1.7.5",
     "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
     "rollup": "^5.2.1",
     "typescript": "^7.1.2"
   }

@@ -1,0 +1,194 @@
+import { download } from '../actions.js';
+import { HOST, L } from '../core/env.js';
+import { tasks } from '../core/tasks.js';
+import { extOf, fmtSize, fmtTime } from '../core/util.js';
+import { LIMITS, clampSetting, saveSetting, setDisabled, settings } from '../settings.js';
+import { h, shellQuote } from './dom.js';
+
+/**
+ * Menü ve panelin ortak satırları: seçenekler, görevler, ayarlar. `ui` nesnesine katılır; `this` odur.
+ * @type {Record<string, any>}
+ */
+export const rows = {
+  row(label, sub, onclick, title) {
+    return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''));
+  },
+  note(text, bad) {
+    return h('div', { className: bad ? 'n bad' : 'n' }, text);
+  },
+  /** İmza değişmediyse içerik yeniden kurulmaz; açık seçim kutusu ve odak korunur. */
+  fill(el, sig, build) {
+    if (el._sig === sig) return;
+    const focused = el.contains(el.getRootNode().activeElement);
+    el._sig = sig;
+    el.replaceChildren(...build().flat().filter(Boolean));
+    if (focused) el.querySelector('button,select,input')?.focus({ preventScroll: true });
+  },
+  /** Beklenmeyen hata sessizce kaybolmasın: kullanıcıya göster, ayrıntıyı konsola yaz. */
+  async guard(run) {
+    try {
+      const t = await run();
+      if (t?.status === 'err') this.toast(t.note);
+    } catch (e) {
+      console.warn('[Video Yakalayıcı]', e);
+      this.toast(e.message || L('Beklenmeyen bir hata oluştu', 'Something went wrong'));
+    }
+  },
+  pick(fn) {
+    return () => {
+      this.closeMenus();
+      this.guard(fn);
+    };
+  },
+  links(it) {
+    return [
+      this.row(L('Bağlantıyı kopyala', 'Copy link'), '', () => {
+        GM_setClipboard(it.url);
+        this.toast(L('Bağlantı kopyalandı', 'Link copied'));
+      }),
+      this.row(L('yt-dlp komutunu kopyala', 'Copy yt-dlp command'), '', () => {
+        GM_setClipboard(`yt-dlp --referer ${shellQuote(it.referer)} -- ${shellQuote(it.url)}`);
+        this.toast(L('Komut kopyalandı', 'Command copied'));
+      }),
+    ];
+  },
+  /** Kalite satırları; aynı çözünürlük ve kodekten yalnızca en iyisi gösterilir. */
+  options(it, v) {
+    if (it.type === 'direct' || it.type === 'blob')
+      return [
+        this.row(
+          L('Özgün dosya', 'Original file'),
+          [extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
+          this.pick(() => download(it, settings.askWhere, v)),
+        ),
+      ];
+    const best = new Set();
+    return it.opts.map((o, i) => {
+      const [name, ...rest] = o.audioOnly ? [L('Yalnızca ses', 'Audio only'), 'M4A'] : o.label.split(' · ');
+      const k = `${name}${rest[0]}`;
+      if (best.has(k)) return null;
+      best.add(k);
+      return this.row(
+        name,
+        it.live ? L('canlı', 'live') : rest.join(' · '),
+        this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)),
+      );
+    });
+  },
+  taskView(t) {
+    const live = t.live,
+      pct = t.total && !live ? Math.min(100, (t.done / t.total) * 100) : 0;
+    const box = (t.box ||= h('div', {}));
+    this.fill(box, [t.status, t.warn, live, t.stopped].join('|'), () => [
+      h('div', { className: 'i', title: t.title }, h('b', {}, t.title), h('small', {})),
+      t.active && !live && h('div', { className: 'bar' }, h('i', {})),
+      h('div', { className: t.status === 'err' ? 'n bad' : 'n' }),
+      t.warn && this.note(t.warn),
+      t.active &&
+        !t.stopped &&
+        h(
+          'div',
+          { className: 'act' },
+          live
+            ? h('button', { onclick: () => t.finishEarly() }, L('Bitir ve kaydet', 'Finish and save'))
+            : t.status === 'pause'
+              ? h('button', { onclick: () => t.resume() }, L('Devam', 'Resume'))
+              : h('button', { onclick: () => t.pause() }, L('Duraklat', 'Pause')),
+          t.status === 'pause' && t.done
+            ? h(
+                'button',
+                { title: L('Şu ana kadar ineni kaydet', 'Save what has downloaded so far'), onclick: () => t.finishEarly() },
+                L('Kaydet', 'Save'),
+              )
+            : null,
+          h('button', { onclick: () => t.cancel() }, L('İptal', 'Cancel')),
+        ),
+      !t.active &&
+        h(
+          'div',
+          { className: 'act' },
+          t.status === 'err' &&
+            h(
+              'button',
+              {
+                onclick: () => {
+                  tasks.splice(tasks.indexOf(t), 1);
+                  this.guard(t.retry);
+                },
+              },
+              L('Yeniden dene', 'Try again'),
+            ),
+          h(
+            'button',
+            {
+              onclick: () => {
+                tasks.splice(tasks.indexOf(t), 1);
+                this.render();
+              },
+            },
+            L('Kapat', 'Close'),
+          ),
+        ),
+    ]);
+    box.querySelector('small').textContent = pct ? L(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`) : '';
+    const bar = box.querySelector('.bar i');
+    if (bar) bar.style.width = `${pct}%`;
+    const left = t.status === 'run' && t.done > 2 && pct ? (((Date.now() - t.started) / t.done) * (t.total - t.done)) / 1000 : 0;
+    box.querySelector('.n').textContent =
+      [
+        t.status === 'pause' && !t.note ? L('Duraklatıldı', 'Paused') : '',
+        fmtSize(t.bytes),
+        t.status === 'run' && t.speed ? L(`${fmtSize(t.speed)}/sn`, `${fmtSize(t.speed)}/s`) : '',
+        left > 1 ? L(`${fmtTime(left)} kaldı`, `${fmtTime(left)} left`) : '',
+        t.note,
+      ]
+        .filter(Boolean)
+        .join(' · ') || L('Hazırlanıyor…', 'Preparing…');
+    return box;
+  },
+  settingsRows(back) {
+    const num = (k, label, [min, max] = LIMITS[k]) =>
+      h(
+        'label',
+        { className: 'i' },
+        h('b', {}, label),
+        h('input', {
+          type: 'number',
+          min,
+          max,
+          value: settings[k],
+          onchange: (e) => {
+            saveSetting({ [k]: clampSetting(k, e.target.value) });
+            e.target.value = settings[k];
+          },
+        }),
+      );
+    return [
+      this.row(L('‹ Geri', '‹ Back'), '', back),
+      num('threads', L('Paralel parça', 'Parallel segments')),
+      num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)')),
+      this.check(
+        'mse',
+        L('Oynatıcı akışını yakala', 'Capture player stream'),
+        L('Sayfa yenilenince geçerli olur', 'Takes effect after you reload the page'),
+      ),
+      this.row(
+        L('Bu sitede kapat', 'Disable on this site'),
+        '',
+        () => {
+          setDisabled(HOST, true);
+          location.reload();
+        },
+        L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
+      ),
+    ];
+  },
+  check(k, label, title) {
+    return h(
+      'label',
+      { className: 'i', title: title || '' },
+      h('b', {}, label),
+      h('input', { type: 'checkbox', checked: settings[k], onchange: (e) => saveSetting({ [k]: e.target.checked }) }),
+    );
+  },
+};

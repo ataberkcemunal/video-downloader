@@ -13,4 +13,8 @@ export function sniff(b) {
   if (b[p] === 0xff && (b[p + 1] & 0xe0) === 0xe0 && b[p + 1] !== 0xff) return (b[p + 1] & 0xf6) === 0xf0 ? 'aac' : 'mp3';
   return tsStart(b) >= 0 ? 'ts' : null;
 }
-export const makeDemuxer = (type) => ({ mp4: () => new Mp4Demuxer(), webm: () => new WebmDemuxer(), ts: () => new TsDemuxer(), aac: () => new AacDemuxer() }[type] || (() => null))();
+export const makeDemuxer = (type) =>
+  (
+    ({ mp4: () => new Mp4Demuxer(), webm: () => new WebmDemuxer(), ts: () => new TsDemuxer(), aac: () => new AacDemuxer() })[type] ||
+    (() => null)
+  )();

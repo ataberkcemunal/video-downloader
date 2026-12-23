@@ -11,7 +11,9 @@ Tampermonkey için IDM benzeri video yakalama ve indirme betiği. Sayfadaki vide
 
 ## Kullanım
 
-- Farenle videonun üstüne gel → **Videoyu indir**; ya da sağ alttaki **⬇ n video** düğmesi veya Tampermonkey menüsünden **Paneli aç**.
+- Farenle videonun üstüne gel ve sağ üstteki düğmeye bas: o video en yüksek kalitede, panel açılmadan iner. Halka ilerlemeyi gösterir; indirirken basarsan panel açılır, canlı kayıtta kayıt biter.
+- Kalite seçmek için sağ alttaki düğmeyle (rozet video sayısıdır) veya Tampermonkey menüsünden paneli aç. Karttaki küçük resim hangi video olduğunu gösterir; kartın üstüne gelince sayfadaki video çerçevelenir, resme tıklayınca sayfa oraya kayar.
+- Sayfada benzer birkaç video varsa ve bağlantı kesin eşleşmiyorsa betik tahmin etmez; videoyu oynatıcının kendi akışından, o an oynayan kalitede alır.
 - **İndir**: İndirilenler klasörüne kaydeder. **Farklı kaydet…**: yer seçtirir ve doğrudan diske yazar; 1–2 GB üstü videolarda bunu kullan.
 - **Tümünü yakala ve indir** (Oynatıcı akışı): adresi gizleyen sitelerde videoyu hızla sonuna kadar yükletip kaydeder. Kaliteyi önce oynatıcıdan sabitle; o an oynayan kalite kaydedilir.
 - Canlı yayında **Kaydı başlat**, sonra **Bitir ve kaydet**.

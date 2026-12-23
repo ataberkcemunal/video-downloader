@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Video Yakalayıcı
 // @namespace    video-yakalayici
-// @version      1.0.0
+// @version      1.1.0
 // @description  Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @match        http://*/*
 // @match        https://*/*
@@ -1473,7 +1473,7 @@
 
   const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
   /** Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir. */
-  async function launch(name, toDisk, run) {
+  async function launch(name, toDisk, run, el) {
     let sink = new BlobSink();
     if (toDisk) {
       try { sink = await FileSink.pick(name); } catch (e) {
@@ -1482,6 +1482,8 @@
       }
     }
     const task = new Task(name);
+    task.el = el ? new WeakRef(el) : null;
+    ui.changed();
     try {
       await run(task, sink);
       task.status = 'done';
@@ -1490,25 +1492,68 @@
       task.status = e instanceof AbortedError ? 'cancel' : 'err';
       if (task.status === 'err') { task.note = e.message; console.warn('[Video Yakalayıcı]', e); }
     }
+    task.endedAt = Date.now();
     ui.changed();
+    return task;
   }
-  async function download(it, toDisk) {
-    if (it.type === 'mse') return launch(`${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`, toDisk, (t, s) => downloadCapture(t, it, s, t.title));
+  async function download(it, toDisk, el = videoOf(it)) {
+    if (it.type === 'mse') return launch(`${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`, toDisk, (t, s) => downloadCapture(t, it, s, t.title), el);
     if (it.type === 'blob') { saveBlob(it.blob, `${safeName(document.title)}.${(it.blob.type.split('/')[1] || 'mp4').split(';')[0]}`); return undefined; }
     if (it.type === 'record') {
       const mime = ['video/mp4;codecs="avc1.42E01E,mp4a.40.2"', 'video/webm;codecs="vp9,opus"', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
-      return launch(`${safeName(document.title)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`, toDisk, (t, s) => recordElement(t, it.el, s, t.title, mime));
+      return launch(`${safeName(document.title)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`, toDisk, (t, s) => recordElement(t, it.el, s, t.title, mime), it.el);
     }
     if (it.type === 'direct') {
       const e = extOf(it.url);
-      return launch(`${titleFor(it)}.${VIDEO_EXT.test(e) || /^(mp3|m4a|ogg|opus|wav|flac|aac)$/.test(e) ? e : 'mp4'}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer));
+      return launch(`${titleFor(it)}.${VIDEO_EXT.test(e) || /^(mp3|m4a|ogg|opus|wav|flac|aac)$/.test(e) ? e : 'mp4'}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer), el);
     }
     if (it.state !== 'ok') { await resolveItem(it); if (it.state !== 'ok') return ui.toast(it.error); }
     if (it.drm) return ui.toast(new DrmError().message);
     if (it.type === 'dash' && it.live) return ui.toast('Canlı DASH yayını için “Oynatıcı akışı” bölümünü kullan.');
     const o = it.opts[it.opt];
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
-    return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer));
+    return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
+  }
+  function grabAll(cap, el = cap.video()) {
+    const audio = !cap.mimes.some((m) => /^video/.test(m));
+    return launch(`${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`, false, async (t, s) => { await walkCapture(t, cap); await downloadCapture(t, cap, s, t.title); }, el);
+  }
+
+  // ── Hangi kayıt hangi videoya ait? ──
+  const srcItem = (v) => { for (const u of [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map((s) => s.src)]) { const i = u && items.get(u.split('#')[0]); if (i) return i; } return null; };
+  /** Manifestin süresi ve en-boy oranı bu videoyla uyuşuyor mu? */
+  function fits(it, v) {
+    if (it.maybe || it.frame || it.state !== 'ok' || !it.opts || v.localName !== 'video') return false;
+    if (it.live ? isFinite(v.duration) : !(Math.abs(v.duration - it.duration) < 0.5)) return false;
+    const o = it.opts[0];
+    return !o.w || !o.h || !v.videoWidth || Math.abs((o.w / o.h) / (v.videoWidth / v.videoHeight) - 1) < 0.04;
+  }
+  /** Birden çok aday varsa tahmin etmez, null döner: yanlış video indirmektense oynatıcı akışı kullanılır. */
+  function streamItem(v) {
+    const c = [...items.values()].filter((i) => fits(i, v));
+    return c.length === 1 && media().filter((x) => fits(c[0], x)).length === 1 ? c[0] : null;
+  }
+  const itemOf = (v) => srcItem(v) || streamItem(v);
+  function videoOf(it) {
+    if (it.type === 'mse') return it.video();
+    if (it.type === 'record') return it.el;
+    return media().find((v) => itemOf(v) === it) || null;
+  }
+  /** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede indirir. */
+  async function quickDownload(v) {
+    scanDom();
+    let it = srcItem(v);
+    if (!it) {
+      await Promise.race([sleep(8000), Promise.all([...items.values()].filter((i) => !i.maybe && (i.state === 'new' || i.state === 'loading')).slice(0, 20).map(resolveItem))]);
+      it = streamItem(v);
+    }
+    const cap = mseList.find((c) => c.bytes && c.video() === v);
+    if (cap?.drm || it?.drm) return ui.toast(new DrmError().message);
+    if (it) return download(it, false, v);
+    if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, false, v);
+    const rec = recordItems.get(v);
+    if (rec) { ui.toast('Bu video gerçek zamanlı kaydediliyor. Bitirmek için düğmeye yeniden bas.'); return download(rec, false, v); }
+    return ui.toast('Video henüz yüklenmedi. Oynatıp yeniden dene.');
   }
 
   // ───────────────────────────── Sayfa kancaları ─────────────────────────────
@@ -1613,9 +1658,23 @@ button.p{background:var(--ac);border-color:var(--ac);color:var(--acfg);font-weig
 button.p:hover{filter:brightness(1.08)}
 button.q{border-color:transparent;background:none;padding:5px 7px;color:var(--mut)}
 button:disabled{opacity:.5;cursor:default}
-.fab{position:fixed;right:16px;bottom:88px;z-index:2147483646;display:flex;align-items:center;gap:7px;border-radius:22px;padding:9px 14px;box-shadow:0 3px 14px #0004}
-.ov{position:fixed;z-index:2147483646;box-shadow:0 2px 10px #0006}
-.panel{position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(430px,calc(100vw - 16px));max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px #0005;overflow:hidden}
+.fab,.pin{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;z-index:2147483646;box-shadow:0 2px 10px #0006}
+.fab svg,.pin svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.fab{position:fixed;right:16px;bottom:88px}
+.fab span{position:absolute;top:-5px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--fg);color:var(--bg);font-size:11px;line-height:19px}
+.pin{position:absolute;left:0;top:0}
+.pin.busy,.fab.busy{border:0;background:radial-gradient(circle,var(--bg) 60%,#0000 62%),conic-gradient(var(--ac) var(--p,0%),var(--line) 0);color:var(--ac)}
+.pin.spin{background:radial-gradient(circle,var(--bg) 60%,#0000 62%),conic-gradient(var(--ac) 25%,var(--line) 0);animation:s 1s linear infinite}
+.pin.spin svg{animation:s 1s linear infinite reverse}
+@keyframes s{to{transform:rotate(1turn)}}
+.pin.bad{background:var(--err);border-color:var(--err);color:var(--bg)}
+.mark{position:absolute;left:0;top:0;z-index:2147483645;pointer-events:none;border:4px solid var(--ac);border-radius:6px;box-shadow:0 0 0 3px #fff9}
+.it.g{display:grid;grid-template-columns:112px minmax(0,1fr);gap:0 11px}
+.th{position:relative;width:112px;height:63px;padding:0;border-radius:7px;overflow:hidden;background:#0b0e12;border:0;grid-row:1/9}
+.th:hover{background:#0b0e12}
+.th canvas,.th img{width:100%;height:100%;object-fit:contain;display:block}
+.th i{position:absolute;left:4px;bottom:4px;padding:0 5px;border-radius:4px;background:#000b;color:#fff;font:600 11px/17px system-ui}
+.panel{position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(470px,calc(100vw - 16px));max-height:min(640px,calc(100vh - 32px));display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px #0005;overflow:hidden}
 @media(max-width:460px){.panel{right:8px;bottom:8px}}
 header{display:flex;align-items:center;gap:4px;padding:10px 10px 10px 14px;border-bottom:1px solid var(--line)}
 header b{flex:1;font-size:14px}
@@ -1645,23 +1704,52 @@ input[type=number]{width:76px;border:1px solid var(--line);border-radius:7px;bac
     return el;
   }
 
+  const ICONS = { down: ['M12 4v11', 'M7 11l5 5 5-5', 'M5 20h14'], ok: ['M5 13l4.5 4.5L19 7'], bad: ['M12 6v8', 'M12 18v.01'], stop: ['M8 8h8v8H8z'] };
+  function icon(name) {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of ICONS[name]) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); svg.append(p); }
+    return svg;
+  }
+  /** Öğeyi, sayfa ve iç kaydırma alanları kaysa da verilen konumda tutar (px sapma ölçülüp düzeltilir). */
+  function placeAt(el, x, y) {
+    const b = el.getBoundingClientRect();
+    const dx = x - b.left, dy = y - b.top;
+    if (Math.abs(dx) > 0.5) el.style.left = `${(el._x = (el._x || 0) + dx)}px`;
+    if (Math.abs(dy) > 0.5) el.style.top = `${(el._y = (el._y || 0) + dy)}px`;
+  }
+  /** Videonun gerçekten görünen dikdörtgeni; iç kaydırma alanlarının dışında kalan kısım sayılmaz. */
+  function visibleRect(v) {
+    const r = v.getBoundingClientRect();
+    let l = Math.max(0, r.left), t = Math.max(0, r.top), R = Math.min(document.documentElement.clientWidth || innerWidth, r.right), B = Math.min(innerHeight, r.bottom);
+    for (let p = v.parentElement || v.getRootNode().host; p && p !== document.body && p !== document.documentElement; p = p.parentElement || p.getRootNode().host) {
+      if (getComputedStyle(p).overflow === 'visible') continue;
+      const c = p.getBoundingClientRect();
+      l = Math.max(l, c.left); t = Math.max(t, c.top); R = Math.min(R, c.right); B = Math.min(B, c.bottom);
+    }
+    return { box: r, w: R - l, h: B - t, right: R, top: t };
+  }
+
   const ui = {
-    ready: false, isOpen: false, showSettings: false, timer: 0, cards: new Map(), focusEl: null,
+    pins: new Map(), hoverEl: null, raf: 0, markEl: null,
+    ready: false, isOpen: false, showSettings: false, timer: 0, cards: new Map(),
     changed() { if (this.ready && !this.timer) this.timer = setTimeout(() => { this.timer = 0; this.render(); }, 200); },
     init() {
       if (this.ready || !document.documentElement) return;
       this.host = h('div', {});
+      this.host.style.cssText = 'all:initial!important;position:static!important';
       const root = this.host.attachShadow({ mode: 'closed' });
       try { const s = new CSSStyleSheet(); s.replaceSync(CSS); root.adoptedStyleSheets = [s]; } catch { root.append(h('style', { textContent: CSS })); }
-      this.fab = h('button', { className: 'fab p', hidden: true, onclick: () => this.open() });
-      this.ov = h('button', { className: 'ov p', hidden: true, textContent: '⬇ Videoyu indir', onclick: (e) => { e.stopPropagation(); this.open(this.ovFor); } });
+      this.fab = h('button', { className: 'fab p', hidden: true, title: 'Yakalanan videolar', ariaLabel: 'Yakalanan videolar', onclick: () => this.open() });
+      this.mark = h('div', { className: 'mark', hidden: true });
       this.body = h('div', { className: 'body' });
       this.panel = h('div', { className: 'panel', hidden: true, role: 'dialog', ariaLabel: 'Video Yakalayıcı' },
         h('header', {}, h('b', {}, 'Video Yakalayıcı'),
           h('button', { className: 'q', textContent: 'Temizle', title: 'Listeyi boşalt', onclick: () => { items.clear(); this.cards.clear(); for (let i = tasks.length; i--;) if (!tasks[i].active) tasks.splice(i, 1); this.render(); } }),
           h('button', { className: 'q', textContent: 'Ayarlar', onclick: () => { this.showSettings = !this.showSettings; this.render(); } }),
           h('button', { className: 'q', textContent: '✕', title: 'Kapat', ariaLabel: 'Kapat', onclick: () => this.close() })), this.body);
-      this.wrap = h('div', { className: 'r' }, this.fab, this.ov, this.panel);
+      this.wrap = h('div', { className: 'r' }, this.mark, this.fab, this.panel);
       root.append(this.wrap);
       // Sayfanın kısayolları panelde yazarken tetiklenmesin.
       for (const ev of ['keydown', 'keyup', 'keypress']) root.addEventListener(ev, (e) => { if (ev === 'keydown' && e.key === 'Escape') this.close(); e.stopPropagation(); });
@@ -1673,40 +1761,50 @@ input[type=number]{width:76px;border:1px solid var(--line);border-radius:7px;bac
       }, 700);
       this.render();
     },
-    open(el) {
+    open() {
       this.init();
-      this.focusEl = el || null;
       this.isOpen = true;
-      this.ov.hidden = true;
       scanDom();
       scanScripts();
       this.render();
     },
-    close() { this.isOpen = false; this.render(); },
+    close() { this.isOpen = false; this.highlight(null); this.render(); },
     toast(msg) { const t = h('div', { className: 'toast', role: 'status' }, msg); this.wrap.append(t); setTimeout(() => t.remove(), 5000); },
     render() {
       const real = [...items.values()].filter((i) => !i.maybe && i.state !== 'err');
       const caps = mseList.filter((c) => c.bytes);
       const act = tasks.filter((t) => t.active);
       const n = real.length || caps.length;
-      const pct = act.length && act[0].total && !act[0].live ? ` %${Math.floor((act[0].done / act[0].total) * 100)}` : '';
+      const cur = act.find((t) => t.total && !t.live);
       this.fab.hidden = this.isOpen || !IS_TOP || !settings.fab || (!n && !act.length);
-      this.fab.textContent = act.length ? `⬇ İniyor${pct}` : `⬇ ${n} video`;
+      this.fab.className = act.length ? 'fab busy' : 'fab p';
+      this.fab.style.setProperty('--p', `${cur ? (cur.done / cur.total) * 100 : 25}%`);
+      const count = act.length || n;
+      if (this.fabN !== count) { this.fabN = count; this.fab.replaceChildren(icon('down'), h('span', {}, count)); }
+      this.track();
       this.panel.hidden = !this.isOpen;
       if (!this.isOpen) return;
       if (this.showSettings) { if (!this.setEl) this.body.replaceChildren((this.setEl = this.settingsView())); return; }
       this.setEl = null;
       // Açık bir seçim kutusunu yeniden çizerek kapatma; kartlar yerinde güncellenir.
-      const near = (i) => (this.focusEl && (i.el?.deref?.() === this.focusEl || i.el === this.focusEl || (i.type === 'mse' && i.video() === this.focusEl)) ? 1 : 0);
-      const order = (a, b) => near(b) - near(a) || b.at - a.at;
+      // Ekranda görünen videolar önce gelir.
+      this.links = new Map();
+      for (const v of media()) { const i = itemOf(v); if (i && !this.links.has(i)) this.links.set(i, v); }
+      const onScreen = (i) => { const v = this.videoFor(i); if (!v) return 0; const r = visibleRect(v); return r.w > 40 && r.h > 40 ? r.w * r.h : 1; };
+      const rank = new Map([...items.values(), ...caps].map((i) => [i, onScreen(i)]));
+      const order = (a, b) => rank.get(b) - rank.get(a) || b.at - a.at;
       const list = [...items.values()].filter((i) => !i.maybe).sort(order), maybe = [...items.values()].filter((i) => i.maybe).sort(order);
       const recs = media().map((v) => recordItems.get(v)).filter(Boolean);
       list.slice(0, 12).forEach((i) => { if (i.state === 'new') resolveItem(i); });
       const out = [];
       const sec = (title, arr, fn) => { if (arr.length) out.push(this.head(title), ...arr.map(fn)); };
       sec('İndirmeler', tasks, (t) => this.taskCard(t));
-      sec('Videolar', list, (i) => this.itemCard(i));
-      sec(list.length ? 'Oynatıcı akışı (yukarıdakiler çalışmazsa)' : 'Oynatıcı akışı', [...caps].sort(order), (c) => this.capCard(c));
+      // Aynı videonun hem bağlantısı hem oynatıcı akışı varsa akış yedek sayılır.
+      const linked = new Set(this.links.values()), spare = caps.filter((c) => linked.has(c.video()));
+      const known = list.filter((i) => this.links.has(i) || i.frame || !media().length);
+      sec('Videolar', [...known, ...caps.filter((c) => !spare.includes(c))].sort(order), (i) => (i.type === 'mse' ? this.capCard(i) : this.itemCard(i)));
+      sec('Oynatıcı akışı (yukarıdakiler çalışmazsa)', spare.sort(order), (c) => this.capCard(c));
+      sec('Hangi videoya ait olduğu belirsiz', list.filter((i) => !known.includes(i)), (i) => this.itemCard(i));
       sec('Gerçek zamanlı kayıt', recs, (r) => this.itemCard(r));
       if (!list.length && !caps.length && !recs.length) out.push((this.emptyEl ||= h('div', { className: 'empty' }, 'Henüz video yakalanmadı. Videoyu oynat; bulunca burada görünür.')));
       if (maybe.length) {
@@ -1726,14 +1824,41 @@ input[type=number]{width:76px;border:1px solid var(--line);border-radius:7px;bac
       if (c.sig !== sig) { c.sig = sig; c.replaceChildren(...build().filter(Boolean)); }
       return c;
     },
+    videoFor(i) { return i.type === 'mse' ? i.video() : i.type === 'record' ? i.el : this.links?.get(i) || null; },
+    /** Videonun o anki karesi. Başka kökenden videolarda da çalışır: tuval okunmaz, yalnızca gösterilir. */
+    thumb(i, v) {
+      if (!v || v.localName !== 'video') return null;
+      const b = h('button', { className: 'th', title: 'Sayfadaki videoya git', ariaLabel: 'Sayfadaki videoya git', onclick: () => { v.scrollIntoView({ block: 'center', behavior: 'smooth' }); this.highlight(v, 1800); } });
+      if (v.readyState >= 2 && v.videoWidth) {
+        const c = h('canvas', { width: 224, height: Math.round((224 * v.videoHeight) / v.videoWidth) });
+        try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); b.append(c); } catch { /* çizilemiyor */ }
+      } else if (v.poster) b.append(h('img', { src: v.poster, alt: '' }));
+      const d = isFinite(v.duration) ? fmtTime(v.duration) : v.duration ? 'canlı' : '';
+      if (d) b.append(h('i', {}, d));
+      return b;
+    },
+    /** Kartı videoya bağlar: üstüne gelince sayfadaki video çerçevelenir. */
+    linkCard(c, v) {
+      c.className = v && v.localName === 'video' ? 'it g' : 'it';
+      c.onpointerenter = v ? () => this.highlight(v) : null;
+      c.onpointerleave = v ? () => this.highlight(null) : null;
+      return c;
+    },
+    highlight(v, ms) {
+      clearTimeout(this.markTimer);
+      this.markEl = v;
+      if (ms) this.markTimer = setTimeout(() => this.highlight(null), ms);
+      this.track();
+    },
     dlButtons(it, label = 'İndir') {
       return [h('button', { className: 'p', textContent: label, onclick: () => download(it, false) }),
         W.showSaveFilePicker && it.type !== 'blob' ? h('button', { textContent: 'Farklı kaydet…', title: 'Yer seç ve doğrudan diske yaz (büyük dosyalar için önerilir)', onclick: () => download(it, true) }) : null].filter(Boolean);
     },
     itemCard(it) {
       const name = { hls: 'HLS', dash: 'DASH', blob: 'Bellekteki dosya', record: 'Kayıt', direct: extOf(it.url || '').toUpperCase() || 'Video' }[it.type];
-      return this.card(it.key, [it.state, it.maybe, it.opt, it.aud, it.size, it.title].join('|'), () => {
-        if (it.type === 'record') return [h('div', { className: 't' }, 'Oynayan video'), h('div', { className: 'm' }, 'Video oynarken kaydedilir; “Bitir ve kaydet” ile durdur.'), h('div', { className: 'row' }, ...this.dlButtons(it, 'Kaydı başlat'))];
+      const v = this.videoFor(it), shot = v ? `${v.readyState >= 2}${v.poster}` : '';
+      return this.linkCard(this.card(it.key, [it.state, it.maybe, it.opt, it.aud, it.size, it.title, shot].join('|'), () => {
+        if (it.type === 'record') return [this.thumb(it, v), h('div', { className: 't' }, 'Oynayan video'), h('div', { className: 'm' }, 'Video oynarken kaydedilir; “Bitir ve kaydet” ile durdur.'), h('div', { className: 'row' }, ...this.dlButtons(it, 'Kaydı başlat'))];
         const meta = [name, it.live ? 'canlı' : fmtTime(it.duration || 0) !== '0:00' && it.duration ? fmtTime(it.duration) : '', fmtSize(it.size), it.frame].filter(Boolean).join(' · ');
         const auds = it.state === 'ok' && it.opts ? audiosFor(it) : [];
         const sel = (opts, cur, on, label) => h('select', { ariaLabel: label, onchange: (e) => on(+e.target.value) }, opts.map((o, i) => h('option', { value: i, selected: i === cur }, o)));
@@ -1748,26 +1873,23 @@ input[type=number]{width:76px;border:1px solid var(--line);border-radius:7px;bac
         }
         if (it.url) row.append(h('button', { className: 'q', textContent: 'Adres', title: 'Bağlantıyı kopyala', onclick: () => { GM_setClipboard(it.url); this.toast('Bağlantı kopyalandı'); } }),
           h('button', { className: 'q', textContent: 'yt-dlp', title: 'Terminal komutunu kopyala', onclick: () => { const q = (s) => `'${s.replace(/'/g, "'\\''")}'`; GM_setClipboard(`yt-dlp --referer ${q(it.referer)} -- ${q(it.url)}`); this.toast('yt-dlp komutu kopyalandı'); } }));
-        return [h('div', { className: 't' }, it.title || file || 'Video'), h('div', { className: 'm' }, [meta, file].filter(Boolean).join(' — ')), row];
-      });
+        return [this.thumb(it, v), h('div', { className: 't' }, v?.getAttribute('aria-label') || v?.title || it.title || file || 'Video'), h('div', { className: 'm' }, [meta, file].filter(Boolean).join(' — ')), row];
+      }), v);
     },
     capCard(c) {
       const v = c.video(), dur = v && isFinite(v.duration) ? v.duration : 0, sec = c.seconds();
       const line = [`${fmtSize(c.bytes)} yakalandı`, dur ? `${fmtTime(sec)} / ${fmtTime(dur)}` : fmtTime(sec), v?.videoHeight ? `${v.videoHeight}p` : ''].filter(Boolean).join(' · ');
-      const el = this.card(c.key, [c.drm, c.full, !!dur, c.busy].join('|'), () => [
+      const el = this.card(c.key, [c.drm, c.full, !!dur, c.busy, v?.readyState >= 2].join('|'), () => [
+        this.thumb(c, v),
         h('div', { className: 't' }, document.title || 'Video'), h('div', { className: 'm' }),
         c.full && h('div', { className: 'w' }, 'Bellek sınırına ulaşıldı; yakalama durdu.'),
         c.drm ? h('div', { className: 'e' }, new DrmError().message) : h('div', { className: 'row' },
-          dur ? h('button', { className: 'p', disabled: !!c.busy, textContent: 'Tümünü yakala ve indir', title: 'Videoyu hızla sonuna kadar yükletir, sonra kaydeder', onclick: () => this.grabAll(c) }) : null,
+          dur ? h('button', { className: 'p', disabled: !!c.busy, textContent: 'Tümünü yakala ve indir', title: 'Videoyu hızla sonuna kadar yükletir, sonra kaydeder', onclick: () => grabAll(c) }) : null,
           h('button', { disabled: !!c.busy, textContent: 'Yakalananı indir', onclick: () => download(c, false) })),
       ]);
       const m = el.querySelector('.m');
       if (m.textContent !== line) m.textContent = line;
-      return el;
-    },
-    grabAll(c) {
-      const audio = !c.mimes.some((m) => /^video/.test(m));
-      return launch(`${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`, false, async (t, s) => { await walkCapture(t, c); await downloadCapture(t, c, s, t.title); });
+      return this.linkCard(el, v);
     },
     taskCard(t) {
       t.key ||= `task:${++mseSeq}`;
@@ -1802,17 +1924,68 @@ input[type=number]{width:76px;border:1px solid var(--line);border-radius:7px;bac
           h('button', { textContent: 'Bu sitede kapat', onclick: () => { settings.disabled.push(HOST); saveSettings(); location.reload(); } })));
     },
     hover(e) {
-      if (!this.ready || !settings.overlay || this.isOpen || document.fullscreenElement) { if (this.ready) this.ov.hidden = true; return; }
-      if (e.composedPath()[0] === this.host || e.target === this.host) return;
-      const v = media().find((x) => { if (x.localName !== 'video') return false; const r = x.getBoundingClientRect(); return r.width > 180 && r.height > 100 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+      if (!this.ready || !settings.overlay) return;
       clearTimeout(this.ovTimer);
-      if (!v) { this.ov.hidden = true; return; }
-      const r = v.getBoundingClientRect();
-      this.ovFor = v;
-      this.ov.hidden = false;
-      this.ov.style.top = `${Math.max(6, r.top + 10)}px`;
-      this.ov.style.right = `${Math.max(6, document.documentElement.clientWidth - r.right + 10)}px`;
-      this.ovTimer = setTimeout(() => { this.ov.hidden = true; }, 3000);
+      this.ovTimer = setTimeout(() => { this.hoverEl = null; this.track(); }, 3000);
+      if (e.target === this.host) return;
+      this.hoverEl = media().find((x) => { if (x.localName !== 'video') return false; const r = x.getBoundingClientRect(); return r.width > 180 && r.height > 100 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; }) || null;
+      this.track();
+    },
+    taskOf: (v) => tasks.find((t) => t.el?.deref() === v && (t.active || Date.now() - t.endedAt < 4000)),
+    /** Fareyle üstünde durulan ve indirilen videoların düğmelerini her karede videoya sabitler. */
+    track() {
+      if (!this.ready || this.raf) return;
+      const step = () => {
+        this.raf = 0;
+        const want = new Set(this.hoverEl ? [this.hoverEl] : []);
+        for (const t of tasks) { const v = t.el?.deref(); if (v && v.localName === 'video' && this.taskOf(v)) want.add(v); }
+        for (const v of this.waiting) want.add(v);
+        for (const [v, b] of this.pins) if (!want.has(v) || !v.isConnected) { b.remove(); this.pins.delete(v); want.delete(v); }
+        for (const v of want) {
+          let b = this.pins.get(v);
+          if (!b) { b = h('button', { onclick: (e) => { e.stopPropagation(); this.pinClick(v); } }); this.pins.set(v, b); this.wrap.append(b); }
+          this.paintPin(b, v);
+          const r = visibleRect(v);
+          b.hidden = !!document.fullscreenElement || r.w < 60 || r.h < 60;
+          if (!b.hidden) placeAt(b, r.right - 50, r.top + 10);
+        }
+        const m = this.markEl;
+        this.mark.hidden = !m?.isConnected;
+        if (!this.mark.hidden) { const r = m.getBoundingClientRect(); this.mark.style.width = `${r.width}px`; this.mark.style.height = `${r.height}px`; placeAt(this.mark, r.left, r.top); }
+        if (this.pins.size || this.markEl) this.raf = requestAnimationFrame(step);
+      };
+      this.raf = requestAnimationFrame(step);
+    },
+    waiting: new Set(),
+    paintPin(b, v) {
+      const t = this.taskOf(v), wait = this.waiting.has(v);
+      const st = !t ? (wait ? 'wait' : 'idle') : t.status === 'run' ? (t.live ? 'live' : 'run') : t.status === 'cancel' ? 'idle' : t.status;
+      if (t?.status === 'run' && !t.live) b.style.setProperty('--p', `${t.total ? (t.done / t.total) * 100 : 3}%`);
+      if (b._st === st) return;
+      b._st = st;
+      const [cls, ic, tip] = {
+        idle: ['pin p', 'down', 'Videoyu indir'], wait: ['pin busy spin', 'down', 'Hazırlanıyor'], run: ['pin busy', 'down', 'İniyor — ayrıntı için tıkla'],
+        live: ['pin busy spin', 'stop', 'Kaydediliyor — bitirmek için tıkla'], pause: ['pin bad', 'bad', 'Duraklatıldı — ayrıntı için tıkla'], done: ['pin p', 'ok', 'İndirildi'], err: ['pin bad', 'bad', 'İndirilemedi — ayrıntı için tıkla'],
+      }[st];
+      b.className = cls;
+      b.title = b.ariaLabel = tip;
+      b.replaceChildren(icon(ic));
+    },
+    async pinClick(v) {
+      if (this.waiting.has(v)) return;
+      const t = this.taskOf(v);
+      if (t?.active && t.live) { t.finishEarly(); return; }
+      if (t && t.status !== 'done' && t.status !== 'cancel') { this.open(); return; }
+      if (t?.status === 'done') return; // çift tıklamada ikinci kopyayı indirme
+      this.waiting.add(v);
+      this.track();
+      const before = tasks[0];
+      const run = quickDownload(v);
+      // Görev açılınca bekleme halkasını ilerleme halkasına bırak.
+      while (tasks[0] === before && await Promise.race([run.then(() => false, () => false), sleep(100).then(() => true)]));
+      this.waiting.delete(v);
+      const end = await run;
+      if (end?.status === 'err') this.toast(end.note);
     },
   };
 

@@ -52,27 +52,29 @@ function serve(req, res, cdn) {
 const s1 = http.createServer((q, r) => serve(q, r, false)).listen(8801);
 const s2 = http.createServer((q, r) => serve(q, r, true)).listen(8802);
 
-const get = (u) => `<!doctype html><title>Deneme: video/1</title><body><script>fetch('${u}').then(r=>r.text())</script>`;
+const get = (u) => `<!doctype html><meta charset=utf-8><title>Deneme: video/1</title><body><script>fetch('${u}').then(r=>r.text())</script>`;
 const PAGES = {
-  'direct.html': '<!doctype html><title>Deneme</title><video src="/direct.mp4?flaky" controls width=640 height=360></video>',
-  'norange.html': '<!doctype html><title>Deneme</title><video src="/direct.mp4?norange" width=640 height=360></video>',
-  'cdn.html': '<!doctype html><title>Deneme</title><video src="http://localhost:8802/direct.mp4" width=640 height=360></video>',
-  'shadow.html': '<!doctype html><title>Deneme</title><div id=a></div><script>const r=a.attachShadow({mode:"closed"});r.innerHTML="<video src=/direct.mp4></video>"</script>',
-  'json.html': '<!doctype html><title>Deneme</title><script>const x=new XMLHttpRequest();x.open("GET","/api.json");x.send()</script>',
-  'frame.html': '<!doctype html><title>Üst sayfa</title><iframe src="http://127.0.0.1:8801/ts.html" width=400 height=300></iframe>',
-  'cdnhls.html': '<!doctype html><title>Deneme</title><body><script>const v=document.createElement("source");v.src="http://localhost:8802/ts/master.m3u8";const w=document.createElement("video");w.append(v);document.body.append(w)</script>',
-  'blob.html': '<!doctype html><title>Deneme</title><video id=v></video><script>fetch("/direct.mp4").then(r=>r.blob()).then(b=>v.src=URL.createObjectURL(new Blob([b],{type:"video/mp4"})))</script>',
-  'hlsjs.html': '<!doctype html><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/hls.js/dist/hls.min.js"></script><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,backBufferLength:2});h.loadSource("/ts/v.m3u8");h.attachMedia(v)</script>',
-  'dashjs.html': '<!doctype html><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/dashjs/dist/modern/umd/dash.all.min.js"></script><script>dashjs.MediaPlayer().create().initialize(v,"/webm/m.mpd",true)</script>',
+  'direct.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video src="/direct.mp4?flaky" controls width=640 height=360></video>',
+  'norange.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video src="/direct.mp4?norange" width=640 height=360></video>',
+  'cdn.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video src="http://localhost:8802/direct.mp4" width=640 height=360></video>',
+  'shadow.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><div id=a></div><script>const r=a.attachShadow({mode:"closed"});r.innerHTML="<video src=/direct.mp4></video>"</script>',
+  'json.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><script>const x=new XMLHttpRequest();x.open("GET","/api.json");x.send()</script>',
+  'frame.html': '<!doctype html><meta charset=utf-8><title>Üst sayfa</title><iframe src="http://127.0.0.1:8801/ts.html" width=400 height=300></iframe>',
+  'cdnhls.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><body><script>const v=document.createElement("source");v.src="http://localhost:8802/ts/master.m3u8";const w=document.createElement("video");w.append(v);document.body.append(w)</script>',
+  'blob.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video id=v></video><script>fetch("/direct.mp4").then(r=>r.blob()).then(b=>v.src=URL.createObjectURL(new Blob([b],{type:"video/mp4"})))</script>',
+  'hlsjs.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/hls.js/dist/hls.min.js"></script><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,backBufferLength:2});h.loadSource("/ts/v.m3u8");h.attachMedia(v)</script>',
+  'dashjs.html': '<!doctype html><meta charset=utf-8><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/dashjs/dist/modern/umd/dash.all.min.js"></script><script>dashjs.MediaPlayer().create().initialize(v,"/webm/m.mpd",true)</script>',
 };
 for (const n of ['ts/master', 'aes/v', 'sep/master', 'range/v', 'disc/v', 'hevc/v', 'png/v', 'aac/master']) PAGES[`${n.split('/')[0]}.html`] = get(`/${n}.m3u8`);
 for (const n of ['dash/m', 'dasht/m', 'one/m', 'webm/m', 'av1/m', 'dash/drm']) PAGES[`${n.replace('/m', '').replace('/', '-')}.html`] = get(`/${n}.mpd`);
-PAGES['kayit.html'] = '<!doctype html><title>Deneme</title><canvas id=c width=640 height=360 hidden></canvas><video id=v muted autoplay width=640 height=360></video><script>const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#"+Math.random().toString(16).slice(2,8).padEnd(6,"0");x.fillRect(0,0,640,360)},40);v.srcObject=c.captureStream(25)</script>';
+PAGES['kayit.html'] = '<!doctype html><meta charset=utf-8><title>Deneme</title><canvas id=c width=640 height=360 hidden></canvas><video id=v muted autoplay width=640 height=360></video><script>const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#"+Math.random().toString(16).slice(2,8).padEnd(6,"0");x.fillRect(0,0,640,360)},40);v.srcObject=c.captureStream(25)</script>';
+const hlsVid = (id, url) => `<video id=${id} controls muted width=640 height=360 style="display:block;margin:40px"></video><script>{const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6});h.loadSource("${url}");h.attachMedia(${id})}</script>`;
+PAGES['akis.html'] = `<!doctype html><meta charset=utf-8><title>Akış</title><script src="/mod/hls.js/dist/hls.min.js"></script><div style="height:300px"></div>${hlsVid('v1', '/ts/v.m3u8')}${hlsVid('v2', '/ts/l.m3u8')}${hlsVid('v3', '/disc/v.m3u8')}<div id=kutu style="height:300px;overflow:auto"><video id=v4 src="/direct.mp4" width=640 height=360></video><div style="height:900px"></div></div><div style="height:1500px"></div>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 
 // ── Tarayıcı ──
-const src = fs.readFileSync(path.join(here, '../src/video-yakalayici.user.js'), 'utf8').replace('/*@@TEST@@*/', 'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media};');
+const src = fs.readFileSync(path.join(here, '../src/video-yakalayici.user.js'), 'utf8').replace('/*@@TEST@@*/', 'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media,grabAll};');
 const shim = `(()=>{const unsafeWindow=window;const GM_getValue=(k,d)=>d,GM_setValue=()=>{},GM_registerMenuCommand=()=>{},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
 const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,readyState:4};o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
 ${src}\n})();`;
@@ -191,7 +193,7 @@ for (const [id, page] of [['mse-hlsjs-tumu', 'hlsjs.html'], ['mse-dashjs-webm-tu
   test(id, async () => {
     const p = await open(page);
     await p.waitForFunction(() => __vy.mseList.some((c) => c.bytes && c.video()?.duration > 0), null, { timeout: 10000 });
-    const { f } = await grab(p, id, (q) => q.evaluate(() => __vy.ui.grabAll(__vy.mseList.find((c) => c.bytes))));
+    const { f } = await grab(p, id, (q) => q.evaluate(() => __vy.grabAll(__vy.mseList.find((c) => c.bytes))));
     const r = verify(f);
     assert(!r.bad.length, `${r.bad.join('; ')} | ${p.errs}`);
     return `${r.info} ${await p.evaluate(() => __vy.tasks[0].warn)}`;
@@ -230,6 +232,57 @@ test('gercek-zamanli-kayit', async (id) => {
   const n = +sh('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', f]).stdout.trim();
   assert(n > 40, `yalnızca ${n} kare`);
   return `${n} kare`;
+});
+// ── Videonun üstündeki düğme ──
+const pinBox = (p, id) => p.evaluate((i) => { const v = document.getElementById(i), b = __vy.ui.pins.get(v); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(), q = v.getBoundingClientRect(); return { x: r.left, y: r.top, right: q.right - r.right, top: r.top - q.top, text: b.textContent }; }, id);
+const hoverPin = async (p, id) => { await p.evaluate((i) => document.getElementById(i).scrollIntoView({ block: 'center' }), id); await p.waitForTimeout(150); const r = await p.locator(`#${id}`).boundingBox(); await p.mouse.move(r.x + 200, r.y + 100); await p.mouse.move(r.x + 210, r.y + 130); await p.waitForTimeout(300); return pinBox(p, id); };
+test('dugme-kaydirmada-sabit', async () => {
+  const p = await open('akis.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  const a = await hoverPin(p, 'v1');
+  assert(a && a.right === 10 && a.top === 10 && a.text === '', JSON.stringify(a));
+  await p.evaluate(() => scrollBy(0, 90));
+  await p.waitForTimeout(100);
+  const b = await pinBox(p, 'v1');
+  assert(b.right === 10 && b.top === 10 && Math.abs(a.y - b.y - 90) < 1, JSON.stringify([a, b]));
+  await hoverPin(p, 'v4');
+  await p.evaluate(() => { kutu.scrollTop = 120; });
+  await p.waitForTimeout(100);
+  const c = await pinBox(p, 'v4'), k = await p.evaluate(() => kutu.getBoundingClientRect().top);
+  assert(Math.abs(c.y - k - 10) < 1, `iç kaydırma ${JSON.stringify(c)} ${k}`);
+  await p.evaluate(() => { kutu.scrollTop = 600; });
+  await p.waitForTimeout(100);
+  assert((await pinBox(p, 'v4')) === null, 'görünmeyen videoda düğme kaldı');
+});
+// v1 ve v2 aynı sürede: eşleşme belirsiz, oynatıcı akışından doğru video gelmeli. v3 süresiyle ayrılır, v4 doğrudan dosya.
+for (const [id, exp] of [['v1', {}], ['v2', { w: 320 }], ['v3', { dur: 16, frames: 400 }], ['v4', {}]]) {
+  test(`tek-tik-${id}`, async (name) => {
+    const p = await open('akis.html');
+    await p.setViewportSize({ width: 900, height: 700 });
+    await p.waitForFunction(() => __vy.mseList.filter((c) => c.bytes && c.video()?.readyState >= 2).length === 3);
+    const b = await hoverPin(p, id);
+    const { f } = await grab(p, name, async (q) => { await q.mouse.click(b.x + 20, b.y + 20); await q.waitForFunction(() => __vy.tasks.length); assert(!(await q.evaluate(() => __vy.ui.isOpen)), 'panel açıldı'); await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 50000 }); });
+    const r = verify(f, exp);
+    assert(!r.bad.length, r.bad.join('; '));
+    return r.info;
+  });
+}
+test('panel-kucuk-resim', async () => {
+  const p = await open('akis.html');
+  await p.setViewportSize({ width: 1100, height: 760 });
+  await p.waitForFunction(() => __vy.mseList.filter((c) => c.bytes && c.video()?.readyState >= 2).length === 3);
+  await p.evaluate(() => { [v1, v2, v3, v4].forEach((v, i) => { v.currentTime = i * 2 + 0.05; }); v3.scrollIntoView({ block: 'center' }); __vy.ui.open(); });
+  await p.waitForTimeout(1500);
+  await p.evaluate(() => { __vy.ui.cards.clear(); __vy.ui.render(); });
+  await p.waitForTimeout(300);
+  const box = await p.evaluate(() => { const c = [...__vy.ui.cards.values()].filter((x) => x.querySelector?.('canvas')); const r = c.find((x) => x.isConnected).getBoundingClientRect(); return { n: c.length, x: r.x + 180, y: r.y + 10 }; });
+  await p.mouse.move(box.x, box.y);
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: path.join(out, 'ui-4-kucuk-resim.png') });
+  const heads = await p.evaluate(() => [...__vy.ui.body.querySelectorAll('h3')].map((h) => h.textContent));
+  assert(heads[0] === 'Videolar' && heads.at(-1) === 'Hangi videoya ait olduğu belirsiz', heads.join());
+  assert(box.n >= 4, `${box.n} küçük resim`);
+  assert(await p.evaluate(() => !__vy.ui.mark.hidden && __vy.ui.markEl?.id === 'v3'), 'vurgulanan video yanlış');
 });
 test('duraklat-devam-iptal', async (id) => {
   const p = await open('ts.html');

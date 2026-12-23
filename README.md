@@ -18,7 +18,7 @@ Güncellemeler otomatik gelir. Hemen almak için Tampermonkey menüsünden **Bet
 - **Kayıt yerini sor**: yer seçtirir ve doğrudan diske yazar; 1–2 GB üstü videolarda aç.
 - **Diğer**: bağlantıyı veya yt-dlp komutunu kopyalama, oynatıcı akışından indirme, ayarlar.
 - Sağ alttaki düğme yalnızca indirme sürerken veya hata olduğunda görünür.
-- Sayfada düğmesi olmayan bağlantılar için Tampermonkey menüsünden **Sayfadaki diğer video bağlantıları**'nı aç.
+- Tüm videoları bir arada görmek için Tampermonkey menüsünden **Video panelini aç**. Her satırda videonun o anki karesi ve süresi vardır; üstüne gelince sayfadaki video çerçevelenir, resme basınca sayfa oraya kayar. Bir videoyla eşleşmeyen bağlantılar en alttadır.
 - Benzer birkaç video varsa ve bağlantı kesin eşleşmiyorsa betik tahmin etmez; videoyu oynatıcının kendi akışından, o an oynayan kalitede alır.
 
 ## Desteklenenler

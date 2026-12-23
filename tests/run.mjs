@@ -311,15 +311,67 @@ test('mini-menu-indirirken', async () => {
   assert(await p.evaluate(() => __vy.tasks[0].status === 'cancel' && __vy.ui.dock.hidden), 'iptal sonrası köşe düğmesi kaldı');
   assert(!p.errs.length, p.errs.join());
 });
-test('diger-baglantilar', async () => {
+test('panel-diger-baglantilar', async () => {
   const p = await open('json.html');
   await p.waitForFunction(() => __vy.items.size);
-  await p.evaluate(() => __vy.ui.openLinks());
+  await p.evaluate(() => __vy.ui.openPanel());
   await p.waitForTimeout(300);
   assert(/direct\.mp4/.test(await p.evaluate(() => __vy.ui.dockMenu.textContent)), 'bağlantı listelenmedi');
   await p.mouse.click(20, 20);
-  await p.waitForTimeout(300);
-  assert(await p.evaluate(() => __vy.ui.dock.hidden), 'dışarı tıklayınca kapanmadı');
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => !__vy.ui.dock.hidden), 'panel dışarı tıklayınca kapandı');
+  await p.evaluate(() => __vy.ui.top.lastChild.click());
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => __vy.ui.dock.hidden), '✕ kapatmadı');
+});
+const cardOf = (p, id) => p.evaluate((i) => { const v = document.getElementById(i), c = __vy.ui.cards.get(v); c.scrollIntoView({ block: 'nearest' }); const q = (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }; return { th: q(c.thumb), go: q(c.go), more: q(c.more), meta: c.querySelector('.meta').textContent, len: c.thumb.textContent }; }, id);
+test('panel-hangi-video', async (id) => {
+  const p = await open('akis.html');
+  await p.setViewportSize({ width: 1100, height: 760 });
+  await p.waitForFunction(() => __vy.mseList.filter((c) => c.bytes && c.video()?.readyState >= 2).length === 3);
+  // v2 ve v4 beyaz flaş karesinde, diğerleri siyah karede durur; her resim kendi videosunu göstermeli.
+  await p.evaluate(() => { [v1, v2, v3, v4].forEach((v, i) => { v.pause(); v.currentTime = i % 2 ? 2.1 : 0.6; }); v3.scrollIntoView({ block: 'center' }); });
+  await p.waitForTimeout(700);
+  await p.evaluate(() => __vy.ui.openPanel());
+  await p.waitForTimeout(500);
+  const size = await p.evaluate(() => { const r = __vy.ui.dockMenu.getBoundingClientRect(); return [r.width, r.height, r.bottom <= innerHeight]; });
+  assert(size[0] <= 320 && size[1] <= 422 && size[2], `panel ${size}`);
+  const pics = await p.evaluate(() => [v1, v2, v3, v4].map((v) => { const b = __vy.ui.cards.get(v).thumb.pic, d = b.getContext('2d').getImageData(0, 0, b.width, b.height).data; return d[4 * (b.width * 5 + 5)] > 128 ? 'beyaz' : 'siyah'; }));
+  const real = await p.evaluate(() => [v1, v2, v3, v4].map((v) => { const c = document.createElement('canvas'); c.width = c.height = 9; const x = c.getContext('2d'); x.drawImage(v, 0, 0, 9, 9); return `${x.getImageData(1, 1, 1, 1).data[0]}@${v.currentTime.toFixed(2)}`; }));
+  assert(pics.join() === 'siyah,beyaz,siyah,beyaz', `küçük resimler yanlış: ${pics} | gerçek: ${real}`);
+  let c = await cardOf(p, 'v3');
+  assert(c.len === '0:16' && /360p/.test(c.meta), JSON.stringify(c));
+  await p.mouse.move(...c.th);
+  await p.waitForTimeout(250);
+  await shot(p, '5-panel');
+  const mark = () => p.evaluate(() => { const m = __vy.ui.mark; if (m.hidden) return null; const r = m.getBoundingClientRect(); return [v1, v2, v3, v4].findIndex((v) => { const q = v.getBoundingClientRect(); return Math.abs(q.top - r.top) < 1 && Math.abs(q.height - r.height) < 1; }) + 1; });
+  assert((await mark()) === 3, `çerçeve ${await mark()}`);
+  c = await cardOf(p, 'v1');
+  await p.mouse.click(...c.th);
+  await p.waitForTimeout(900);
+  assert((await mark()) === 1 && await p.evaluate(() => { const r = v1.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'resme tıklayınca videoya gitmedi');
+  c = await cardOf(p, 'v2');
+  await p.mouse.click(...c.more);
+  await p.waitForTimeout(400);
+  await shot(p, '6-panel-secenek');
+  assert(await p.evaluate(() => /Şu anki kalite/.test(__vy.ui.cards.get(v2).sub.textContent)), 'seçenekler açılmadı');
+  c = await cardOf(p, 'v3');
+  const { f } = await grab(p, id, async (q) => { await q.mouse.click(...c.go); await q.waitForFunction(() => __vy.tasks.length && !__vy.tasks[0].active); });
+  const r = verify(f, { dur: 16, frames: 400 });
+  assert(!r.bad.length, r.bad.join('; '));
+  assert(await p.evaluate(() => __vy.ui.dockOpen === 'panel'), 'indirince panel kapandı');
+  assert(!p.errs.length, p.errs.join());
+  return r.info;
+});
+test('panel-iframe-cerceve', async () => {
+  const p = await open('frame.html');
+  await waitItem(p, 'hls');
+  await p.evaluate(() => __vy.ui.openPanel());
+  await p.waitForTimeout(400);
+  const b = await p.evaluate(() => { const e = [...__vy.ui.restEl.querySelectorAll('button')].find((x) => /127\.0\.0\.1/.test(x.textContent)), r = e.getBoundingClientRect(); return [r.x + 20, r.y + 8]; });
+  await p.mouse.move(...b);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => __vy.ui.markEl?.localName === 'iframe' && !__vy.ui.mark.hidden), 'iframe çerçevelenmedi');
 });
 test('duraklat-devam-iptal', async (id) => {
   const p = await open('ts.html');

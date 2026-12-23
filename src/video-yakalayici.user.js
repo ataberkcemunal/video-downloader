@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Video Yakalayıcı
 // @namespace    video-yakalayici
-// @version      1.2.0
+// @version      1.3.0
 // @description  Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
 // @homepageURL  https://github.com/ataberkcemunal/video-downloader
@@ -47,7 +47,7 @@
       saveSettings();
       location.reload();
     });
-    if (!off) GM_registerMenuCommand('🔗 Sayfadaki diğer video bağlantıları', () => ui.openLinks());
+    if (!off) GM_registerMenuCommand('🎬 Video panelini aç', () => ui.openPanel());
   }
   if (settings.disabled.includes(HOST)) return;
 
@@ -1401,7 +1401,7 @@
       const d = e.data;
       if (!d || d.__videoYakalayici !== 1 || !['hls', 'dash', 'direct'].includes(d.type) || !isHttp(d.url)) return;
       // Çerçevenin yalnızca kaynağı bilinir; Referer olarak o kullanılır.
-      addItem({ type: d.type, url: d.url, text: typeof d.text === 'string' ? d.text : undefined, title: document.title || String(d.title || ''), referer: isHttp(e.origin) ? `${e.origin}/` : location.href, frame: isHttp(e.origin) ? new URL(e.origin).hostname : '' });
+      addItem({ type: d.type, url: d.url, text: typeof d.text === 'string' ? d.text : undefined, title: document.title || String(d.title || ''), referer: isHttp(e.origin) ? `${e.origin}/` : location.href, frame: isHttp(e.origin) ? new URL(e.origin).hostname : '', win: e.source });
     });
   }
 
@@ -1681,6 +1681,21 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .dock .cap{width:38px;justify-content:center;margin-left:auto}
 .dock .go{border-radius:11px}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
+.dock .menu.panel{width:min(318px,calc(100vw - 28px));max-height:min(420px,70vh);padding-top:0}
+.top{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0 -5px;padding:8px 8px 6px 13px;background:#1c2026}
+.top b{flex:1;font-weight:600}.top button{width:24px;height:24px;border-radius:7px;color:var(--mut)}.top button:hover{background:var(--hov);color:var(--fg)}
+.card{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 9px;align-items:center;padding:5px;border-radius:9px}
+.card:hover,.card.cur{background:var(--hov)}
+.card .sub{grid-column:1/-1;margin-top:4px}
+.card .cap{height:32px;box-shadow:none;border:0;background:none}
+.card .go{width:32px;border-radius:9px}.card .go .ring{inset:1px}
+.th{position:relative;width:96px;height:54px;border-radius:7px;overflow:hidden;background:#000;color:var(--mut)}
+.th canvas,.th img{width:100%;height:100%;object-fit:contain;display:block}
+.th svg{position:absolute;inset:0;margin:auto}
+.th i{position:absolute;right:3px;bottom:3px;padding:0 4px;border-radius:4px;background:#000c;color:#fff;font:600 10.5px/15px system-ui}
+.name{font-weight:500;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.meta{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+.mark{position:absolute;left:0;top:0;z-index:2147483645;pointer-events:none;border:3px solid var(--ac);border-radius:8px;box-shadow:0 0 0 2px #0008,0 0 0 9999px #0006}
 .i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
@@ -1707,6 +1722,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
   const ICONS = {
     down: [['M12 3.5v11', 'M7.5 10.2 12 14.7l4.5-4.5'], ['M4.5 15.5v1.8a3.2 3.2 0 0 0 3.2 3.2h8.6a3.2 3.2 0 0 0 3.2-3.2v-1.8']],
     ok: [[], ['M5 12.8l4.6 4.6L19.2 7.4']], bad: [[], ['M12 5.5v8.2', 'M12 18.2v.01']], stop: [[], ['M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z']],
+    play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
     chev: [[], ['M6 9.5l6 6 6-6']],
   };
   const icon = (name) => svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svgEl('g', { class: 'a' }, ...ICONS[name][0].map((d) => svgEl('path', { d }))), ...ICONS[name][1].map((d) => svgEl('path', { d })));
@@ -1735,11 +1751,11 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
   const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname; } catch { return u; } };
 
-  // Arayüz üç parçadır: videonun üstündeki düğme (pin), ondan açılan menü ve
-  // yalnızca indirme sürerken görünen köşe düğmesi (dock).
+  // Arayüz: videonun üstündeki düğme (pin) ve menüsü, yalnızca indirme sürerken görünen
+  // köşe düğmesi (dock) ve Tampermonkey menüsünden açılan küçük resimli panel.
   const ui = {
     ready: false, pins: new Map(), waiting: new Set(), hoverEl: null, raf: 0, timer: 0,
-    menuFor: null, view: 'main', dockOpen: null,
+    menuFor: null, view: 'main', dockOpen: null, panelFor: null, markEl: null, cards: new WeakMap(),
     changed() { if (this.ready && !this.timer) this.timer = setTimeout(() => { this.timer = 0; this.render(); }, 150); },
     init() {
       if (this.ready || !document.documentElement) return;
@@ -1747,14 +1763,15 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.host.style.cssText = 'all:initial!important;position:static!important';
       const root = this.host.attachShadow({ mode: 'closed' });
       try { const s = new CSSStyleSheet(); s.replaceSync(CSS); root.adoptedStyleSheets = [s]; } catch { root.append(h('style', { textContent: CSS })); }
-      this.dockGo = h('button', { className: 'go', title: 'İndirmeler', ariaLabel: 'İndirmeler', onclick: () => { this.dockOpen = this.dockOpen ? null : 'tasks'; this.render(); } }, icon('down'), ring());
+      this.dockGo = h('button', { className: 'go', title: 'İndirmeler', ariaLabel: 'İndirmeler', onclick: () => { this.dockOpen = this.dockOpen === 'tasks' ? null : 'tasks'; this.highlight(null); this.render(); } }, icon('down'), ring());
       this.dockMenu = h('div', { className: 'menu glass', hidden: true });
       this.dock = h('div', { className: 'dock busy', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
-      this.wrap = h('div', { className: 'r' }, this.dock);
+      this.mark = h('div', { className: 'mark', hidden: true });
+      this.wrap = h('div', { className: 'r' }, this.mark, this.dock);
       root.append(this.wrap);
       // Sayfanın kısayolları menüde yazarken tetiklenmesin.
-      for (const ev of ['keydown', 'keyup', 'keypress']) root.addEventListener(ev, (e) => { if (ev === 'keydown' && e.key === 'Escape') this.closeAll(); e.stopPropagation(); });
-      document.addEventListener('pointerdown', (e) => { if (e.target !== this.host) this.closeAll(); }, true);
+      for (const ev of ['keydown', 'keyup', 'keypress']) root.addEventListener(ev, (e) => { if (ev === 'keydown' && e.key === 'Escape') { this.dockOpen = null; this.highlight(null); this.closeMenus(); this.render(); } e.stopPropagation(); });
+      document.addEventListener('pointerdown', (e) => { if (e.target !== this.host) this.closeMenus(); }, true);
       document.documentElement.append(this.host);
       this.ready = true;
       setInterval(() => {
@@ -1762,17 +1779,31 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
       }, 500);
     },
-    closeAll() { if (!this.menuFor && !this.dockOpen) return; this.menuFor = null; this.dockOpen = null; this.render(); },
+    /** Açılır menüleri kapatır; panel, kullanıcı ✕ ile kapatana dek açık kalır. */
+    closeMenus() { if (!this.menuFor && !this.panelFor && this.dockOpen !== 'tasks') return; this.menuFor = this.panelFor = null; if (this.dockOpen === 'tasks') this.dockOpen = null; this.render(); },
     toast(msg) { this.init(); const t = h('div', { className: 'toast glass', role: 'status' }, msg); this.wrap.append(t); setTimeout(() => t.remove(), 5000); },
-    /** Sayfada görünen bir videoya bağlanamayan bağlantılar (Tampermonkey menüsünden). */
-    openLinks() { this.init(); scanDom(); scanScripts(); this.dockOpen = 'links'; this.render(); },
+    openPanel() {
+      this.init();
+      this.menuFor = null;
+      this.dockOpen = 'panel';
+      scanDom();
+      scanScripts();
+      this.render();
+      // Sayfada o an görünen videonun kartını öne getir.
+      const v = this.pageVideos().find((x) => { const r = visibleRect(x); return r.w > 60 && r.h > 60; });
+      this.cards.get(v)?.scrollIntoView({ block: 'nearest' });
+    },
+    pageVideos: () => media().filter((v) => v.localName === 'video' && v.isConnected && (v.readyState > 0 || v.currentSrc || v.src || v.srcObject || srcItem(v))),
+    /** Videoyu (ya da içinde bulunduğu iframe'i) sayfada çerçeveler. */
+    highlight(el, ms) { clearTimeout(this.markTimer); this.markEl = el; if (ms) this.markTimer = setTimeout(() => this.highlight(null), ms); this.track(); },
+    show(el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); this.highlight(el, 2200); },
 
     // ── Satır yapı taşları ──
     row(label, sub, onclick, title) { return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || '')); },
     note(text, bad) { return h('div', { className: bad ? 'n bad' : 'n' }, text); },
     /** İmza değişmediyse içerik yeniden kurulmaz; açık seçim kutusu ve odak korunur. */
     fill(el, sig, build) { if (el._sig !== sig) { el._sig = sig; el.replaceChildren(...build().flat().filter(Boolean)); } },
-    pick(fn) { return () => { this.closeAll(); Promise.resolve(fn()).then((t) => { if (t?.status === 'err') this.toast(t.note); }); }; },
+    pick(fn) { return () => { this.closeMenus(); Promise.resolve(fn()).then((t) => { if (t?.status === 'err') this.toast(t.note); }); }; },
     links(it) {
       return [this.row('Bağlantıyı kopyala', '', () => { GM_setClipboard(it.url); this.toast('Bağlantı kopyalandı'); }),
         this.row('yt-dlp komutunu kopyala', '', () => { GM_setClipboard(`yt-dlp --referer ${shellQuote(it.referer)} -- ${shellQuote(it.url)}`); this.toast('Komut kopyalandı'); })];
@@ -1859,14 +1890,92 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (this.dockOpen === 'tasks' && !list.length) this.dockOpen = null;
       const act = list.filter((t) => t.active), sized = act.filter((t) => t.total && !t.live);
       this.dock.hidden = !this.dockOpen && (!IS_TOP || !list.length);
+      this.dock.lastChild.hidden = !IS_TOP || !list.length;
+      this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
+      this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
       this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}`;
       setRing(this.dockGo, sized.length ? sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length : 0.25);
       this.dockMenu.hidden = !this.dockOpen;
       if (this.dockOpen === 'tasks') { this.fill(this.dockMenu, `t${list.map((t) => t.started + t.title)}`, () => list.map((t) => this.taskView(t))); list.forEach((t) => this.taskView(t)); }
-      if (this.dockOpen === 'links') {
-        const vids = media(), all = [...items.values()].filter((i) => !vids.some((v) => itemOf(v) === i)).sort((a, b) => !!a.maybe - !!b.maybe || b.at - a.at).slice(0, 40);
-        this.fill(this.dockMenu, `l${all.map((i) => i.key + i.state + (i.size || ''))}`, () => (all.length ? all.map((i) => this.row(i.url ? fileOf(i.url) : 'Bellekteki video', i.state === 'err' ? 'açılamadı' : [i.type === 'direct' ? extOf(i.url).toUpperCase() : i.type.toUpperCase(), i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '), this.pick(() => download(i, settings.askWhere, null)), i.url)) : [this.note('Videoların üstündeki düğme dışında başka bağlantı bulunamadı.')]));
+      if (this.dockOpen === 'panel') this.paintPanel(list);
+    },
+    // ── Panel: sayfadaki videolar, sayfadaki sırayla ──
+    paintPanel(running) {
+      this.resolveNew();
+      const vids = this.pageVideos(), linked = new Set(vids.map(itemOf).filter(Boolean));
+      const rest = [...items.values()].filter((i) => !linked.has(i)).sort((a, b) => !!a.maybe - !!b.maybe || b.at - a.at).slice(0, 40);
+      const loose = running.filter((t) => !vids.includes(t.el?.deref()));
+      const sig = (i) => i.key + i.state + (i.size || '') + (i.duration || '');
+      if (!this.top) this.top = h('div', { className: 'top' }, h('b', {}), h('button', { title: 'Kapat', ariaLabel: 'Kapat', onclick: () => { this.dockOpen = this.panelFor = null; this.highlight(null); this.render(); } }, '✕'));
+      this.top.firstChild.textContent = vids.length ? `${vids.length} video` : 'Video Yakalayıcı';
+      const cards = vids.map((v) => this.card(v));
+      const nodes = [this.top, ...loose.map((t) => this.taskView(t)), ...cards];
+      this.restEl ||= h('div', {});
+      this.fill(this.restEl, rest.map(sig).join() + vids.length, () => [
+        vids.length || rest.length ? null : this.note('Henüz video bulunamadı. Videoyu oynatınca burada görünür.'),
+        rest.length && this.note(vids.length ? 'Bir videoyla eşleşmeyen bağlantılar' : 'Bulunan bağlantılar'),
+        ...rest.map((i) => this.linkRow(i)),
+      ]);
+      nodes.push(this.restEl);
+      const m = this.dockMenu;
+      m._sig = null;
+      if (m.childNodes.length !== nodes.length || nodes.some((n, i) => m.childNodes[i] !== n)) m.replaceChildren(...nodes);
+    },
+    linkRow(i) {
+      const kind = i.type === 'direct' ? extOf(i.url).toUpperCase() : i.type.toUpperCase();
+      const row = this.row(i.url ? fileOf(i.url) : 'Bellekteki video', i.state === 'err' ? 'açılamadı' : [i.frame, kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '), this.pick(() => download(i, settings.askWhere, null)), i.url);
+      // Gömülü oynatıcıdaki video: üstüne gelince iframe çerçevelenir.
+      const frame = i.win && [...document.querySelectorAll('iframe')].find((f) => f.contentWindow === i.win);
+      if (frame) { row.onpointerenter = () => this.highlight(frame); row.onpointerleave = () => this.highlight(null); }
+      return row;
+    },
+    card(v) {
+      let c = this.cards.get(v);
+      if (!c) {
+        const thumb = h('button', { className: 'th', title: 'Sayfada göster', ariaLabel: 'Sayfada göster', onclick: () => this.show(v) });
+        const go = h('button', { className: 'go', onclick: () => { const t = this.taskOf(v); if (t && !t.live && t.active) this.expand(v); else this.pinClick(v); } });
+        const more = h('button', { className: 'more', title: 'Kalite ve seçenekler', ariaLabel: 'Kalite ve seçenekler', ariaExpanded: 'false', onclick: () => this.expand(v) }, icon('chev'));
+        const text = h('div', {}, h('div', { className: 'name' }), h('div', { className: 'meta' })), sub = h('div', { className: 'sub', hidden: true });
+        c = h('div', { className: 'card', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) }, thumb, text, h('div', { className: 'cap' }, go, more), sub);
+        Object.assign(c, { thumb, go, more, sub });
+        this.cards.set(v, c);
       }
+      this.paintThumb(c.thumb, v);
+      this.paintGo(c, v, 'card');
+      c.classList.toggle('cur', this.hoverEl === v);
+      const t = this.taskOf(v), it = itemOf(v);
+      const set = (q, x) => { const e = c.querySelector(q); if (e.textContent !== x) e.textContent = x; };
+      set('.name', v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video');
+      set('.meta', t?.active ? [t.total && !t.live ? `%${Math.floor((t.done / t.total) * 100)}` : '', t.status === 'pause' ? 'Duraklatıldı' : t.speed ? `${fmtSize(t.speed)}/sn` : 'Hazırlanıyor…'].filter(Boolean).join(' · ')
+        : [v.videoHeight ? `${v.videoHeight}p` : '', it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '', fmtSize(it?.size)].filter(Boolean).join(' · '));
+      const open = this.panelFor === v;
+      c.sub.hidden = !open;
+      c.more.ariaExpanded = String(open);
+      if (open) this.paintMenu(c.sub, v);
+      return c;
+    },
+    expand(v) { this.panelFor = this.panelFor === v ? null : v; this.menuFor = null; this.view = 'main'; this.render(); },
+    /** Videonun o anki karesi. Tuval okunmadığı, yalnızca gösterildiği için başka kökenli videolarda da çalışır. */
+    paintThumb(b, v) {
+      const ready = v.readyState >= 2 && v.videoWidth > 0;
+      const kind = ready ? 'canvas' : v.poster ? 'img' : 'none';
+      if (b._kind !== kind) {
+        b._kind = kind;
+        b.pic = ready ? h('canvas', {}) : v.poster ? h('img', { src: v.poster, alt: '' }) : icon('play');
+        b.replaceChildren(b.pic, h('i', {}));
+      }
+      if (ready) {
+        const r = visibleRect(v), now = Date.now();
+        if (!b._at || now - b._at > (r.w > 0 && r.h > 0 ? 900 : 3000)) {
+          b._at = now;
+          const H = Math.round((192 * v.videoHeight) / v.videoWidth);
+          if (b.pic.width !== 192 || b.pic.height !== H) { b.pic.width = 192; b.pic.height = H; }
+          try { b.pic.getContext('2d').drawImage(v, 0, 0, 192, H); } catch { /* kare hazır değil */ }
+        }
+      }
+      const d = isFinite(v.duration) ? fmtTime(v.duration) : v.duration ? 'canlı' : '';
+      b.lastChild.hidden = !d;
+      if (b.lastChild.textContent !== d) b.lastChild.textContent = d;
     },
     render() { if (!this.ready) return; this.paintDock(); this.track(); },
 
@@ -1889,11 +1998,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.wrap.append(p);
       return p;
     },
+    resolveNew() { [...items.values()].filter((i) => !i.maybe && i.state === 'new').slice(0, 20).forEach(resolveItem); },
     toggleMenu(v) {
       this.menuFor = this.menuFor === v ? null : v;
-      this.dockOpen = null;
+      this.dockOpen = this.dockOpen === 'tasks' ? null : this.dockOpen;
+      this.panelFor = null;
       this.view = 'main';
-      if (this.menuFor) { scanDom(); [...items.values()].filter((i) => !i.maybe && i.state === 'new').slice(0, 20).forEach(resolveItem); }
+      if (this.menuFor) { scanDom(); this.resolveNew(); }
       this.render();
     },
     /** Görünen düğmeleri her karede videoya sabitler. */
@@ -1909,7 +2020,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         for (const v of want) {
           let b = this.pins.get(v);
           if (!b) this.pins.set(v, (b = this.makePin(v)));
-          this.paintPin(b, v);
+          this.paintGo(b, v, 'pin');
           const r = visibleRect(v);
           b.hidden = !!document.fullscreenElement || r.w < 60 || r.h < 40;
           if (b.hidden) continue;
@@ -1924,11 +2035,14 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
             b.menu.style.maxHeight = `${Math.min(320, up ? r.top : below)}px`;
           }
         }
-        if (this.pins.size) this.raf = requestAnimationFrame(step);
+        this.mark.hidden = !this.markEl?.isConnected;
+        if (!this.mark.hidden) { const m = this.markEl.getBoundingClientRect(); this.mark.style.width = `${m.width}px`; this.mark.style.height = `${m.height}px`; placeAt(this.mark, m.left, m.top); }
+        if (this.pins.size || this.markEl) this.raf = requestAnimationFrame(step);
       };
       this.raf = requestAnimationFrame(step);
     },
-    paintPin(b, v) {
+    /** Düğmenin durumunu çizer; aynı işlev panel kartında da kullanılır. */
+    paintGo(b, v, base) {
       const t = this.taskOf(v);
       const st = !t ? (this.waiting.has(v) ? 'wait' : 'idle') : t.status === 'run' ? (t.live ? 'live' : 'run') : t.status;
       if (b._st !== st) {
@@ -1937,7 +2051,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           idle: ['', 'down', 'Videoyu indir'], wait: ['busy spin', 'down', 'Hazırlanıyor'], run: ['busy', 'down', 'İniyor — ayrıntı için tıkla'],
           live: ['busy spin', 'stop', 'Kaydediliyor — bitirmek için tıkla'], pause: ['bad', 'bad', 'Duraklatıldı — ayrıntı için tıkla'], done: ['ok', 'ok', 'İndirildi'], err: ['bad', 'bad', 'İndirilemedi — ayrıntı için tıkla'],
         }[st];
-        b.className = `pin ${cls}`;
+        b.className = `${base} ${cls}`;
         b.go.title = b.go.ariaLabel = tip;
         b.go.replaceChildren(icon(ic), ...(cls.startsWith('busy') ? [ring()] : []));
         if (st === 'wait' || st === 'live') setRing(b.go, 0.25);
@@ -1949,8 +2063,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const t = this.taskOf(v);
       if (t?.active && t.live) { t.finishEarly(); return; }
       if (t?.status === 'done') return; // çift tıklamada ikinci kopyayı indirme
-      if (t) { this.toggleMenu(v); return; }
-      this.menuFor = null;
+      if (t) { if (this.dockOpen === 'panel') this.expand(v); else this.toggleMenu(v); return; }
+      this.menuFor = this.panelFor = null;
       this.waiting.add(v);
       this.track();
       const before = tasks[0];

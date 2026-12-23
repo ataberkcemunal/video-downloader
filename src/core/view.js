@@ -1,0 +1,5 @@
+/**
+ * Çekirdek modüller arayüzü tanımaz; değişikliği buradan bildirir.
+ * Gerçek işlevleri açılışta `main.js` bağlar.
+ */
+export const view = { changed() {}, toast() {} };

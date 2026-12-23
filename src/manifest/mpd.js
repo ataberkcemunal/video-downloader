@@ -1,0 +1,90 @@
+import { L, W } from '../core/env.js';
+import { absUrl } from '../core/util.js';
+
+function parseXml(text) {
+  let src = text;
+  // Trusted Types zorunlu sayfalarda DOMParser yalnızca politika üzerinden çalışır.
+  try { if (W.trustedTypes) src = W.trustedTypes.createPolicy(`vy-${Math.random().toString(36).slice(2)}`, { createHTML: (s) => s }).createHTML(text); } catch { /* politika izinli değil, düz metni dene */ }
+  return new DOMParser().parseFromString(src, 'application/xml');
+}
+export function parseMPD(text, base) {
+  const doc = parseXml(text), root = doc.documentElement;
+  if (!root || root.localName !== 'MPD') throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
+  const kids = (el, n) => [...el.children].filter((c) => c.localName === n);
+  const iso = (s) => { const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || ''); return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null; };
+  const baseOf = (el, b) => { const k = kids(el, 'BaseURL')[0]; return k ? absUrl(k.textContent.trim(), b) : b; };
+  const total = iso(root.getAttribute('mediaPresentationDuration'));
+  const live = root.getAttribute('type') === 'dynamic';
+  const rootBase = baseOf(root, base);
+  let clock = 0, drm = false;
+  const pels = kids(root, 'Period');
+  const periods = pels.map((P, pi) => {
+    const start = iso(P.getAttribute('start')) ?? clock;
+    const nextStart = pels[pi + 1] && iso(pels[pi + 1].getAttribute('start'));
+    const dur = iso(P.getAttribute('duration')) ?? (nextStart != null ? nextStart - start : total != null ? total - start : 0);
+    clock = start + dur;
+    const pBase = baseOf(P, rootBase), reps = [];
+    for (const A of kids(P, 'AdaptationSet')) {
+      const aBase = baseOf(A, pBase);
+      if (kids(A, 'ContentProtection').length) drm = true;
+      for (const R of kids(A, 'Representation')) {
+        if (kids(R, 'ContentProtection').length) drm = true;
+        const at = (n) => R.getAttribute(n) || A.getAttribute(n) || '';
+        const mime = at('mimeType') || `${A.getAttribute('contentType') || ''}/`;
+        const kind = mime.split('/')[0];
+        if (kind !== 'video' && kind !== 'audio') continue;
+        const rBase = baseOf(R, aBase);
+        const chain = [R, A, P];
+        const find = (n) => chain.map((e) => kids(e, n)[0]).filter(Boolean);
+        const get = (els, n) => { for (const e of els) if (e.hasAttribute(n)) return e.getAttribute(n); return null; };
+        const rep = { id: at('id'), kind, mime, bw: +at('bandwidth') || 0, w: +at('width') || 0, h: +at('height') || 0, codecs: at('codecs'), lang: at('lang'), segs: [] };
+        const tmpl = find('SegmentTemplate'), list = find('SegmentList'), sb = find('SegmentBase');
+        const conf = tmpl.length ? tmpl : list.length ? list : sb;
+        const ts = +get(conf, 'timescale') || 1, pto = +get(conf, 'presentationTimeOffset') || 0;
+        const off = start - pto / ts;
+        const timeline = () => {
+          const T = conf.map((e) => kids(e, 'SegmentTimeline')[0]).find(Boolean);
+          const res = [];
+          if (T) {
+            const S = kids(T, 'S');
+            let t = 0;
+            S.forEach((s, i) => {
+              if (s.hasAttribute('t')) t = +s.getAttribute('t');
+              const d = +s.getAttribute('d');
+              let r = +s.getAttribute('r') || 0;
+              if (r < 0) { const end = S[i + 1] ? +S[i + 1].getAttribute('t') : pto + dur * ts; r = Math.ceil((end - t) / d) - 1; }
+              for (let k = 0; k <= r; k++) { res.push({ t, d }); t += d; }
+            });
+          } else {
+            const d = +get(conf, 'duration');
+            if (d) {
+              const s0 = +(get(conf, 'startNumber') ?? 1), e0 = get(conf, 'endNumber');
+              const n = e0 ? +e0 - s0 + 1 : Math.ceil((dur * ts) / d - 1e-6);
+              for (let k = 0; k < n; k++) res.push({ t: pto + k * d, d });
+            }
+          }
+          return res;
+        };
+        if (tmpl.length) {
+          const fill = (s, n, t) => s.replace(/\$(\w*)(?:%0(\d+)d)?\$/g, (_, k, w) => { if (!k) return '$'; const v = { Number: n, Time: t, Bandwidth: rep.bw, RepresentationID: rep.id }[k]; return w ? String(v).padStart(+w, '0') : v; });
+          const init = get(tmpl, 'initialization'), media = get(tmpl, 'media'), s0 = +(get(tmpl, 'startNumber') ?? 1);
+          const map = init ? { url: absUrl(fill(init, 0, 0), rBase), range: null } : null;
+          if (media) timeline().forEach((x, i) => rep.segs.push({ url: absUrl(fill(media, s0 + i, x.t), rBase), range: null, dur: x.d / ts, time: start + (x.t - pto) / ts, off, map }));
+        } else if (list.length) {
+          const I = list.map((e) => kids(e, 'Initialization')[0]).find(Boolean);
+          const rng = (s) => (s ? s.split('-').map(Number) : null);
+          const map = I ? { url: absUrl(I.getAttribute('sourceURL') || '', rBase), range: rng(I.getAttribute('range')) } : null;
+          const tl = timeline();
+          kids(list[0], 'SegmentURL').forEach((u, i) => { const x = tl[i] || { t: i * (+get(conf, 'duration') || 1), d: +get(conf, 'duration') || 1 }; rep.segs.push({ url: absUrl(u.getAttribute('media') || '', rBase), range: rng(u.getAttribute('mediaRange')), dur: x.d / ts, time: start + (x.t - pto) / ts, off, map }); });
+        } else rep.segs.push({ url: rBase, whole: true, dur, time: start, off, map: null });
+        if (rep.segs.length) reps.push(rep);
+      }
+    }
+    return reps;
+  }).filter((r) => r.length);
+  if (!periods.length) throw new Error(L('MPD içinde oynatılabilir akış yok', 'The MPD has no playable stream'));
+  // Sonraki dönemlerde, seçilen kaliteye en yakın akışı bul ve uç uca ekle.
+  const join = (rep) => ({ ...rep, segs: periods.flatMap((p, i) => { if (!i) return rep.segs; const c = p.filter((r) => r.kind === rep.kind); const score = (r) => (r.lang === rep.lang ? 0 : 1e12) + Math.abs(r.h - rep.h) * 1e8 + Math.abs(r.bw - rep.bw); return c.length ? c.sort((a, b) => score(a) - score(b))[0].segs : []; }) });
+  const pick = (k) => periods[0].filter((r) => r.kind === k).sort((a, b) => b.h - a.h || b.bw - a.bw).map(join);
+  return { videos: pick('video'), audios: pick('audio'), live, drm, duration: total ?? clock };
+}

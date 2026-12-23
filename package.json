@@ -1,10 +1,10 @@
 {
   "name": "video-yakalayici",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check src/video-yakalayici.user.js",
+    "check": "node --check src/video-yakalayici.user.js && node tests/surum.mjs",
     "test": "npm run check && sh tests/fixtures.sh && node tests/run.mjs"
   },
   "devDependencies": {

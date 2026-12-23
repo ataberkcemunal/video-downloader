@@ -5,18 +5,21 @@ Tampermonkey için IDM benzeri video yakalama ve indirme betiği. Sayfadaki vide
 ## Kurulum
 
 1. Tampermonkey'i kur. Chrome'da `chrome://extensions` → Tampermonkey → **Ayrıntılar** bölümünde **Kullanıcı komut dosyalarına izin ver** seçeneğini aç (eski sürümlerde sağ üstteki **Geliştirici modu**).
-2. Tampermonkey → **Yeni betik ekle**; içeriği silip `src/video-yakalayici.user.js` dosyasını yapıştır ve kaydet (⌘S / Ctrl+S).
+2. [Betiği aç](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js) ve Tampermonkey ekranında **Yükle**'ye bas.
 3. Açık video sekmelerini yenile.
 4. İlk indirmede Tampermonkey başka bir alan adına erişim izni sorabilir; video sunucuları sayfadan farklı adreste olduğu için gereklidir.
 
+Güncellemeler otomatik gelir. Hemen almak için Tampermonkey menüsünden **Betik güncellemelerini denetle**'yi kullan.
+
 ## Kullanım
 
-- Farenle videonun üstüne gel ve sağ üstteki düğmeye bas: o video en yüksek kalitede, panel açılmadan iner. Halka ilerlemeyi gösterir; indirirken basarsan panel açılır, canlı kayıtta kayıt biter.
-- Kalite seçmek için sağ alttaki düğmeyle (rozet video sayısıdır) veya Tampermonkey menüsünden paneli aç. Karttaki küçük resim hangi video olduğunu gösterir; kartın üstüne gelince sayfadaki video çerçevelenir, resme tıklayınca sayfa oraya kayar.
-- Sayfada benzer birkaç video varsa ve bağlantı kesin eşleşmiyorsa betik tahmin etmez; videoyu oynatıcının kendi akışından, o an oynayan kalitede alır.
-- **İndir**: İndirilenler klasörüne kaydeder. **Farklı kaydet…**: yer seçtirir ve doğrudan diske yazar; 1–2 GB üstü videolarda bunu kullan.
-- **Tümünü yakala ve indir** (Oynatıcı akışı): adresi gizleyen sitelerde videoyu hızla sonuna kadar yükletip kaydeder. Kaliteyi önce oynatıcıdan sabitle; o an oynayan kalite kaydedilir.
-- Canlı yayında **Kaydı başlat**, sonra **Bitir ve kaydet**.
+- Farenle videonun üstüne gel, indirme simgesine bas: o video en yüksek kalitede iner. Halka ilerlemeyi gösterir; canlı kayıtta yeniden basınca kayıt biter.
+- Simgenin yanındaki okla o videonun kaliteleri açılır; birine basınca iner. İndirme sürerken aynı menüde hız, **Duraklat** ve **İptal** bulunur.
+- **Kayıt yerini sor**: yer seçtirir ve doğrudan diske yazar; 1–2 GB üstü videolarda aç.
+- **Diğer**: bağlantıyı veya yt-dlp komutunu kopyalama, oynatıcı akışından indirme, ayarlar.
+- Sağ alttaki düğme yalnızca indirme sürerken veya hata olduğunda görünür.
+- Sayfada düğmesi olmayan bağlantılar için Tampermonkey menüsünden **Sayfadaki diğer video bağlantıları**'nı aç.
+- Benzer birkaç video varsa ve bağlantı kesin eşleşmiyorsa betik tahmin etmez; videoyu oynatıcının kendi akışından, o an oynayan kalitede alır.
 
 ## Desteklenenler
 

@@ -5,10 +5,15 @@
 ### Added
 - Doğrudan dosya, HLS, DASH, MSE ve gerçek zamanlı kayıt desteğiyle ilk sürüm.
 - Tarayıcı içinde TS/fMP4/WebM → MP4 birleştirme, duraklat/devam, diske doğrudan yazma.
-- Panelde video küçük resimleri, sayfadaki videoyu çerçeveleme ve videoya kaydırma.
+- GitHub üzerinden otomatik güncelleme.
+- Videonun üstünde açılan mini menü: kalite, ses izi, ilerleme, ayarlar.
 
 ### Changed
+- Yeni ince çizgili simge ve buzlu cam görünümü.
 - Videonun üstündeki düğme yalnızca simge; tıklayınca panel açmadan o videoyu indirir ve ilerlemeyi üzerinde gösterir.
 
 ### Fixed
 - Sayfa veya iç alan kaydırılınca düğmenin videodan ayrılması.
+
+### Removed
+- Sağ alttaki büyük panel.

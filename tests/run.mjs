@@ -69,6 +69,7 @@ for (const n of ['ts/master', 'aes/v', 'sep/master', 'range/v', 'disc/v', 'hevc/
 for (const n of ['dash/m', 'dasht/m', 'one/m', 'webm/m', 'av1/m', 'dash/drm']) PAGES[`${n.replace('/m', '').replace('/', '-')}.html`] = get(`/${n}.mpd`);
 PAGES['kayit.html'] = '<!doctype html><meta charset=utf-8><title>Deneme</title><canvas id=c width=640 height=360 hidden></canvas><video id=v muted autoplay width=640 height=360></video><script>const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#"+Math.random().toString(16).slice(2,8).padEnd(6,"0");x.fillRect(0,0,640,360)},40);v.srcObject=c.captureStream(25)</script>';
 const hlsVid = (id, url) => `<video id=${id} controls muted width=640 height=360 style="display:block;margin:40px"></video><script>{const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6});h.loadSource("${url}");h.attachMedia(${id})}</script>`;
+PAGES['coklu.html'] = `<!doctype html><meta charset=utf-8><title>Çoklu</title><script src="/mod/hls.js/dist/hls.min.js"></script>${hlsVid('v1', '/ts/master.m3u8')}`;
 PAGES['akis.html'] = `<!doctype html><meta charset=utf-8><title>Akış</title><script src="/mod/hls.js/dist/hls.min.js"></script><div style="height:300px"></div>${hlsVid('v1', '/ts/v.m3u8')}${hlsVid('v2', '/ts/l.m3u8')}${hlsVid('v3', '/disc/v.m3u8')}<div id=kutu style="height:300px;overflow:auto"><video id=v4 src="/direct.mp4" width=640 height=360></video><div style="height:900px"></div></div><div style="height:1500px"></div>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
@@ -228,7 +229,7 @@ test('diske-dogrudan-yazma', async (id) => {
 test('gercek-zamanli-kayit', async (id) => {
   const p = await open('kayit.html');
   await p.waitForTimeout(1500);
-  const { f } = await grab(p, id, async (q) => { const r = q.evaluate(() => { __vy.ui.open(); const b = [...document.querySelectorAll('video')][0]; return __vy.download({ type: 'record', el: b }); }); await q.waitForTimeout(3000); await q.evaluate(() => __vy.tasks[0].finishEarly()); return r; });
+  const { f } = await grab(p, id, async (q) => { const r = q.evaluate(() => { const b = [...document.querySelectorAll('video')][0]; return __vy.download({ type: 'record', el: b }); }); await q.waitForTimeout(3000); await q.evaluate(() => __vy.tasks[0].finishEarly()); return r; });
   const n = +sh('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', f]).stdout.trim();
   assert(n > 40, `yalnızca ${n} kare`);
   return `${n} kare`;
@@ -261,28 +262,64 @@ for (const [id, exp] of [['v1', {}], ['v2', { w: 320 }], ['v3', { dur: 16, frame
     await p.setViewportSize({ width: 900, height: 700 });
     await p.waitForFunction(() => __vy.mseList.filter((c) => c.bytes && c.video()?.readyState >= 2).length === 3);
     const b = await hoverPin(p, id);
-    const { f } = await grab(p, name, async (q) => { await q.mouse.click(b.x + 20, b.y + 20); await q.waitForFunction(() => __vy.tasks.length); assert(!(await q.evaluate(() => __vy.ui.isOpen)), 'panel açıldı'); await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 50000 }); });
+    const { f } = await grab(p, name, async (q) => { await q.mouse.click(b.x + 20, b.y + 20); await q.waitForFunction(() => __vy.tasks.length); assert(!(await q.evaluate(() => __vy.ui.menuFor)), 'menü açıldı'); await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 50000 }); });
     const r = verify(f, exp);
     assert(!r.bad.length, r.bad.join('; '));
     return r.info;
   });
 }
-test('panel-kucuk-resim', async () => {
-  const p = await open('akis.html');
-  await p.setViewportSize({ width: 1100, height: 760 });
-  await p.waitForFunction(() => __vy.mseList.filter((c) => c.bytes && c.video()?.readyState >= 2).length === 3);
-  await p.evaluate(() => { [v1, v2, v3, v4].forEach((v, i) => { v.currentTime = i * 2 + 0.05; }); v3.scrollIntoView({ block: 'center' }); __vy.ui.open(); });
-  await p.waitForTimeout(1500);
-  await p.evaluate(() => { __vy.ui.cards.clear(); __vy.ui.render(); });
+const shot = (p, n) => p.screenshot({ path: path.join(out, `ui-${n}.png`) });
+const menuRows = (p) => p.evaluate(() => { const b = __vy.ui.pins.get(__vy.ui.menuFor); if (!b || b.menu.hidden) return null; const r = b.menu.getBoundingClientRect(); return { rect: [r.left, r.top, r.right, r.bottom], w: r.width, h: r.height, rows: [...b.menu.querySelectorAll('button,label,.n')].map((x) => { const q = x.getBoundingClientRect(); return { t: x.textContent, x: q.x + 20, y: q.y + q.height / 2 }; }) }; });
+const clickRow = async (p, re) => { const m = await menuRows(p), row = m.rows.find((x) => re.test(x.t)); assert(row, `${re} yok: ${m.rows.map((x) => x.t)}`); await p.mouse.click(row.x, row.y); await p.waitForTimeout(150); };
+test('mini-menu-kalite', async (id) => {
+  const p = await open('coklu.html');
+  await p.setViewportSize({ width: 900, height: 620 });
+  await p.waitForFunction(() => v1.readyState >= 2);
+  const b = await hoverPin(p, 'v1');
+  await shot(p, '1-dugme');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  await p.waitForTimeout(600);
+  const m = await menuRows(p);
+  await shot(p, '2-menu');
+  assert(m.w <= 215 && m.h < 260 && m.rect[0] >= 0 && m.rect[3] <= 620, `menü boyutu ${m.w}x${m.h}`);
+  assert(/^360p/.test(m.rows[0].t) && /^180p/.test(m.rows[1].t), m.rows.map((x) => x.t).join('|'));
+  await clickRow(p, /^Diğer/); await clickRow(p, /yt-dlp/);
+  assert(/^yt-dlp --referer 'http/.test(await p.evaluate(() => window.__clip)), 'komut kopyalanmadı');
+  await clickRow(p, /^Ayarlar/); await shot(p, '3-ayarlar');
+  await clickRow(p, /Geri/); await clickRow(p, /Geri/);
+  const { f } = await grab(p, id, async (q) => { await clickRow(q, /^180p/); assert((await menuRows(q)) === null, 'menü kapanmadı'); await q.waitForFunction(() => __vy.tasks.length && !__vy.tasks[0].active); });
+  const r = verify(f, { w: 320 });
+  assert(!r.bad.length, r.bad.join('; '));
+  assert(!p.errs.length, p.errs.join());
+  return r.info;
+});
+test('mini-menu-indirirken', async () => {
+  const p = await open('coklu.html?tt');
+  await p.setViewportSize({ width: 900, height: 620 });
+  await p.waitForFunction(() => v1.readyState >= 2);
+  assert(await p.evaluate(() => __vy.ui.dock.hidden), 'boştayken köşe düğmesi göründü');
+  await waitItem(p, 'hls');
+  await p.evaluate(() => { __vy.download([...__vy.items.values()].find((x) => x.type === 'hls'), false, v1); __vy.tasks[0].pause(); });
+  await p.waitForTimeout(700);
+  const b = await hoverPin(p, 'v1');
+  await p.mouse.click(b.x + 18, b.y + 18);
+  await p.waitForTimeout(500);
+  await shot(p, '4-indirirken');
+  assert(!(await p.evaluate(() => __vy.ui.dock.hidden)), 'köşe düğmesi görünmedi');
+  await clickRow(p, /^İptal/);
+  await p.waitForTimeout(400);
+  assert(await p.evaluate(() => __vy.tasks[0].status === 'cancel' && __vy.ui.dock.hidden), 'iptal sonrası köşe düğmesi kaldı');
+  assert(!p.errs.length, p.errs.join());
+});
+test('diger-baglantilar', async () => {
+  const p = await open('json.html');
+  await p.waitForFunction(() => __vy.items.size);
+  await p.evaluate(() => __vy.ui.openLinks());
   await p.waitForTimeout(300);
-  const box = await p.evaluate(() => { const c = [...__vy.ui.cards.values()].filter((x) => x.querySelector?.('canvas')); const r = c.find((x) => x.isConnected).getBoundingClientRect(); return { n: c.length, x: r.x + 180, y: r.y + 10 }; });
-  await p.mouse.move(box.x, box.y);
+  assert(/direct\.mp4/.test(await p.evaluate(() => __vy.ui.dockMenu.textContent)), 'bağlantı listelenmedi');
+  await p.mouse.click(20, 20);
   await p.waitForTimeout(300);
-  await p.screenshot({ path: path.join(out, 'ui-4-kucuk-resim.png') });
-  const heads = await p.evaluate(() => [...__vy.ui.body.querySelectorAll('h3')].map((h) => h.textContent));
-  assert(heads[0] === 'Videolar' && heads.at(-1) === 'Hangi videoya ait olduğu belirsiz', heads.join());
-  assert(box.n >= 4, `${box.n} küçük resim`);
-  assert(await p.evaluate(() => !__vy.ui.mark.hidden && __vy.ui.markEl?.id === 'v3'), 'vurgulanan video yanlış');
+  assert(await p.evaluate(() => __vy.ui.dock.hidden), 'dışarı tıklayınca kapanmadı');
 });
 test('duraklat-devam-iptal', async (id) => {
   const p = await open('ts.html');
@@ -291,29 +328,6 @@ test('duraklat-devam-iptal', async (id) => {
   assert(!verify(f).bad.length, 'dosya bozuk');
   const s = await p.evaluate(async () => { const i = [...__vy.items.values()][0]; const r = __vy.download(i); await new Promise((x) => setTimeout(x, 0)); __vy.tasks[0].cancel(); await r; return __vy.tasks[0].status; });
   assert(s === 'cancel', s);
-});
-test('arayuz', async () => {
-  const p = await open('direct.html?tt');
-  await waitItem(p, 'direct');
-  await p.setViewportSize({ width: 1000, height: 720 });
-  await p.mouse.move(300, 150); await p.mouse.move(320, 160);
-  await p.waitForTimeout(500);
-  await p.screenshot({ path: path.join(out, 'ui-1-dugme.png') });
-  await p.close();
-  const q = await open('hlsjs.html');
-  await q.waitForFunction(() => __vy.mseList.some((c) => c.bytes));
-  await q.setViewportSize({ width: 1000, height: 720 });
-  await q.evaluate(() => { __vy.ui.open(); });
-  await q.waitForTimeout(800);
-  await q.evaluate(() => { __vy.download([...__vy.items.values()][0]); });
-  await q.waitForTimeout(1200);
-  await q.screenshot({ path: path.join(out, 'ui-2-panel.png') });
-  await q.emulateMedia({ colorScheme: 'dark' });
-  await q.setViewportSize({ width: 375, height: 700 });
-  await q.evaluate(() => { __vy.ui.showSettings = true; __vy.ui.render(); });
-  await q.waitForTimeout(300);
-  await q.screenshot({ path: path.join(out, 'ui-3-ayar-koyu.png') });
-  assert(!q.errs.length, q.errs.join());
 });
 
 // Testler birbirinden bağımsızdır; dördü aynı anda koşar.

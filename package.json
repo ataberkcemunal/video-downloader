@@ -1,0 +1,15 @@
+{
+  "name": "video-yakalayici",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/video-yakalayici.user.js",
+    "test": "npm run check && sh tests/fixtures.sh && node tests/run.mjs"
+  },
+  "devDependencies": {
+    "dashjs": "^5.0.0",
+    "hls.js": "^1.6.0",
+    "playwright-core": "^1.50.0"
+  }
+}

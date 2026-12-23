@@ -1,0 +1,271 @@
+// Betiği gerçek Chrome'da, GM_* taklitleriyle uçtan uca sınar; çıktıları ffprobe/ffmpeg ile doğrular.
+import { chromium } from 'playwright-core';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const media = path.join(here, '.media'), out = path.join(here, '.out');
+const mods = process.env.VY_MODULES || path.join(here, '../node_modules');
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+const only = process.argv[2];
+
+// ── Sunucular: 8801 sayfa (aynı köken), 8802 CORS'suz ve Referer isteyen CDN ──
+const MIME = { mp4: 'video/mp4', m3u8: 'application/vnd.apple.mpegurl', mpd: 'application/dash+xml', ts: 'video/mp2t', html: 'text/html', js: 'text/javascript', webm: 'video/webm' };
+let flaky = 0, liveStart = 0;
+const hits = [];
+function serve(req, res, cdn) {
+  const u = new URL(req.url, 'http://x');
+  if (cdn && !/localhost:8801/.test(req.headers.referer || '')) { res.writeHead(403); return res.end(); }
+  if (u.pathname.endsWith('.html')) {
+    res.writeHead(200, { 'content-type': 'text/html', ...(u.searchParams.has('tt') ? { 'content-security-policy': "require-trusted-types-for 'script'; style-src 'none'" } : {}) });
+    return res.end(PAGES[u.pathname.slice(1)] || '<title>Boş</title>');
+  }
+  if (u.pathname === '/live.m3u8') {
+    liveStart ||= Date.now();
+    const n = Math.min(5, 2 + Math.floor((Date.now() - liveStart) / 1500));
+    const first = Math.max(0, n - 3);
+    let t = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${first}\n`;
+    for (let i = first; i < n; i++) t += `#EXTINF:4,\n/ts/s${i}.ts\n`;
+    res.writeHead(200, { 'content-type': MIME.m3u8 });
+    return res.end(t);
+  }
+  if (u.pathname === '/api.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"v":"http:\\/\\/localhost:8801\\/direct.mp4?a=1\\u0026b=2"}'); }
+  const mod = /^\/mod\/(.+)/.exec(u.pathname);
+  const file = mod ? path.join(mods, mod[1]) : path.join(media, u.pathname);
+  if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+  if (u.searchParams.has('flaky') && ++flaky % 3 === 0) { res.writeHead(503); return res.end(); }
+  const body = fs.readFileSync(file), h = { 'content-type': MIME[file.split('.').pop()] || 'application/octet-stream' };
+  const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  hits.push(req.url + (m ? m[0] : ''));
+  if (m && !u.searchParams.has('norange')) {
+    const a = +m[1], b = Math.min(body.length - 1, m[2] ? +m[2] : body.length - 1);
+    res.writeHead(206, { ...h, 'accept-ranges': 'bytes', 'content-range': `bytes ${a}-${b}/${body.length}`, 'content-length': b - a + 1 });
+    return res.end(body.subarray(a, b + 1));
+  }
+  res.writeHead(200, { ...h, 'content-length': body.length });
+  return res.end(body);
+}
+const s1 = http.createServer((q, r) => serve(q, r, false)).listen(8801);
+const s2 = http.createServer((q, r) => serve(q, r, true)).listen(8802);
+
+const get = (u) => `<!doctype html><title>Deneme: video/1</title><body><script>fetch('${u}').then(r=>r.text())</script>`;
+const PAGES = {
+  'direct.html': '<!doctype html><title>Deneme</title><video src="/direct.mp4?flaky" controls width=640 height=360></video>',
+  'norange.html': '<!doctype html><title>Deneme</title><video src="/direct.mp4?norange" width=640 height=360></video>',
+  'cdn.html': '<!doctype html><title>Deneme</title><video src="http://localhost:8802/direct.mp4" width=640 height=360></video>',
+  'shadow.html': '<!doctype html><title>Deneme</title><div id=a></div><script>const r=a.attachShadow({mode:"closed"});r.innerHTML="<video src=/direct.mp4></video>"</script>',
+  'json.html': '<!doctype html><title>Deneme</title><script>const x=new XMLHttpRequest();x.open("GET","/api.json");x.send()</script>',
+  'frame.html': '<!doctype html><title>Üst sayfa</title><iframe src="http://127.0.0.1:8801/ts.html" width=400 height=300></iframe>',
+  'cdnhls.html': '<!doctype html><title>Deneme</title><body><script>const v=document.createElement("source");v.src="http://localhost:8802/ts/master.m3u8";const w=document.createElement("video");w.append(v);document.body.append(w)</script>',
+  'blob.html': '<!doctype html><title>Deneme</title><video id=v></video><script>fetch("/direct.mp4").then(r=>r.blob()).then(b=>v.src=URL.createObjectURL(new Blob([b],{type:"video/mp4"})))</script>',
+  'hlsjs.html': '<!doctype html><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/hls.js/dist/hls.min.js"></script><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,backBufferLength:2});h.loadSource("/ts/v.m3u8");h.attachMedia(v)</script>',
+  'dashjs.html': '<!doctype html><title>Deneme</title><video id=v controls muted width=640 height=360></video><script src="/mod/dashjs/dist/modern/umd/dash.all.min.js"></script><script>dashjs.MediaPlayer().create().initialize(v,"/webm/m.mpd",true)</script>',
+};
+for (const n of ['ts/master', 'aes/v', 'sep/master', 'range/v', 'disc/v', 'hevc/v', 'png/v', 'aac/master']) PAGES[`${n.split('/')[0]}.html`] = get(`/${n}.m3u8`);
+for (const n of ['dash/m', 'dasht/m', 'one/m', 'webm/m', 'av1/m', 'dash/drm']) PAGES[`${n.replace('/m', '').replace('/', '-')}.html`] = get(`/${n}.mpd`);
+PAGES['kayit.html'] = '<!doctype html><title>Deneme</title><canvas id=c width=640 height=360 hidden></canvas><video id=v muted autoplay width=640 height=360></video><script>const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#"+Math.random().toString(16).slice(2,8).padEnd(6,"0");x.fillRect(0,0,640,360)},40);v.srcObject=c.captureStream(25)</script>';
+PAGES['eksik.html'] = get('/ts/eksik.m3u8');
+PAGES['live.html'] = get('/live.m3u8');
+
+// ── Tarayıcı ──
+const src = fs.readFileSync(path.join(here, '../src/video-yakalayici.user.js'), 'utf8').replace('/*@@TEST@@*/', 'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media};');
+const shim = `(()=>{const unsafeWindow=window;const GM_getValue=(k,d)=>d,GM_setValue=()=>{},GM_registerMenuCommand=()=>{},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
+const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,readyState:4};o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
+${src}\n})();`;
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+
+async function open(page) {
+  const ctx = await browser.newContext({ acceptDownloads: true });
+  const p = await ctx.newPage();
+  p.errs = [];
+  p.on('pageerror', (e) => p.errs.push(e.message));
+  p.on('console', (m) => { if (/Video Yakalayıcı/.test(m.text())) p.errs.push(m.text()); });
+  await ctx.exposeFunction('__gm', async ({ url, headers }) => { try { const r = await fetch(url, { headers }); return { status: r.status, headers: [...r.headers].map((h) => h.join(': ')).join('\r\n'), b64: Buffer.from(await r.arrayBuffer()).toString('base64') }; } catch { return { err: 1 }; } });
+  await ctx.addInitScript(shim);
+  await p.goto(`http://localhost:8801/${page}`);
+  return p;
+}
+const waitItem = async (p, type) => { await p.waitForFunction((t) => [...__vy.items.values()].some((i) => i.type === t), type, { timeout: 8000 }); await p.evaluate(async (t) => { const i = [...__vy.items.values()].find((x) => x.type === t); if (i.type !== 'blob') await __vy.resolveItem(i); }, type); };
+async function grab(p, id, act) {
+  const d = p.waitForEvent('download', { timeout: 60000 });
+  d.catch(() => {});
+  const run = act(p);
+  const got = await Promise.race([d, run.then(async () => { await new Promise((r) => setTimeout(r, 1500)); const t = await p.evaluate(() => __vy.tasks.map((x) => `${x.status}: ${x.note}`)); throw new Error(`indirme oluşmadı → ${t}`); })]);
+  const f = path.join(out, `${id}.${got.suggestedFilename().split('.').pop()}`);
+  await got.saveAs(f);
+  return { f, name: got.suggestedFilename() };
+}
+const dl = (type, opt) => (p) => p.evaluate(([t, o]) => { const i = [...__vy.items.values()].find((x) => x.type === t); if (o === 'audio') i.opt = i.opts.length - 1; else if (o) i.opt = o; return __vy.download(i, false); }, [type, opt]);
+
+const sh = (c, a) => spawnSync(c, a, { encoding: 'utf8', maxBuffer: 1e8 });
+function verify(f, { dur = 20, frames = 500, w = 640, audio = true, video = true, sync = true } = {}) {
+  const j = JSON.parse(sh('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', f]).stdout);
+  const v = j.streams.find((s) => s.codec_type === 'video'), a = j.streams.find((s) => s.codec_type === 'audio'), bad = [];
+  if (!!v !== video) bad.push(`görüntü izi: ${!!v}`);
+  if (!!a !== audio) bad.push(`ses izi: ${!!a}`);
+  if (Math.abs(j.format.duration - dur) > 0.35) bad.push(`süre ${j.format.duration}≠${dur}`);
+  if (v && video && (v.width !== w || Math.abs(v.nb_read_packets - frames) > 1)) bad.push(`${v.width}px ${v.nb_read_packets} kare≠${frames}`);
+  const dec = sh('ffmpeg', ['-v', 'error', '-i', f, '-f', 'null', '-']).stderr.trim();
+  if (dec) bad.push(`çözme hatası: ${dec.slice(0, 200)}`);
+  let off = '';
+  if (video && audio && sync) {
+    const b = sh('ffmpeg', ['-hide_banner', '-i', f, '-vf', 'scale=2:2,negate,blackdetect=d=0.04:pix_th=0.2', '-af', 'silencedetect=n=-30dB:d=0.3', '-f', 'null', '-']).stderr;
+    const fl = [...b.matchAll(/black_start:([\d.]+)/g)].map((m) => +m[1]).filter((t) => t > 1), be = [...b.matchAll(/silence_end: ([\d.]+)/g)].map((m) => +m[1]).filter((t) => t > 1);
+    const ds = fl.map((t) => Math.min(...be.map((x) => Math.abs(x - t))));
+    const worst = Math.max(...ds);
+    off = ` senkron ${Math.round(worst * 1000)}ms (${fl.length} flaş)`;
+    if (!fl.length || worst > 0.045) bad.push(`senkron kaydı ${worst}s [${fl}] [${be}]`);
+  }
+  return { bad, info: `${v?.codec_name || '-'}+${a?.codec_name || '-'} ${(+j.format.duration).toFixed(2)}s ${v?.nb_read_packets || 0} kare${off}` };
+}
+
+let fail = 0;
+const queue = [];
+const test = (id, fn) => { if (!only || id.includes(only)) queue.push([id, fn]); };
+async function runOne([id, fn]) {
+  try { const info = await fn(id); console.log(`✓ ${id.padEnd(26)} ${info || ''}`); } catch (e) { fail++; console.log(`✗ ${id.padEnd(26)} ${e.message.split('\n')[0]}`); }
+}
+const media1 = (page, type, exp, opt) => async (id) => {
+  const p = await open(page);
+  try {
+    await waitItem(p, type);
+    const { f } = await grab(p, id, dl(type, opt));
+    const r = verify(f, exp);
+    if (r.bad.length) throw new Error(`${r.bad.join('; ')} | ${p.errs}`);
+    const w = await p.evaluate(() => __vy.tasks[0]?.warn);
+    return r.info + (w ? ` [uyarı: ${w}]` : '');
+  } finally { await p.context().close(); }
+};
+const assert = (c, m) => { if (!c) throw new Error(m); };
+
+test('mp4-parcali-503', media1('direct.html', 'direct'));
+test('mp4-range-yok', media1('norange.html', 'direct'));
+test('mp4-cdn-referer', media1('cdn.html', 'direct'));
+test('mp4-shadow-dom', media1('shadow.html', 'direct'));
+test('mp4-json-icinde', media1('json.html', 'direct'));
+test('mp4-blob', media1('blob.html', 'blob'));
+test('hls-ts-master', media1('ts.html', 'hls'));
+test('hls-ts-dusuk-kalite', media1('ts.html', 'hls', { w: 320 }, 1));
+test('hls-ts-yalniz-ses', media1('ts.html', 'hls', { video: false }, 'audio'));
+test('hls-cdn-referer', media1('cdnhls.html', 'hls'));
+test('hls-aes128', media1('aes.html', 'hls'));
+test('hls-fmp4-ayri-ses', media1('sep.html', 'hls'));
+test('hls-byterange', media1('range.html', 'hls'));
+test('hls-sureksizlik', media1('disc.html', 'hls', { dur: 16, frames: 400 }));
+test('hls-aac-ayri-ses', media1('aac.html', 'hls'));
+test('hls-sahte-png', media1('png.html', 'hls'));
+test('hls-hevc-ham', media1('hevc.html', 'hls', { sync: false }));
+test('dash-sablon', media1('dash.html', 'dash'));
+test('dash-zaman-cizelgesi', media1('dasht.html', 'dash'));
+test('dash-tek-dosya', media1('one.html', 'dash'));
+test('dash-trusted-types-csp', media1('dash.html?tt', 'dash'));
+test('dash-webm-vp9-opus', media1('webm.html', 'dash'));
+test('dash-webm-av1-opus', media1('av1.html', 'dash'));
+test('dash-yalniz-ses', media1('dash.html', 'dash', { video: false }, 'audio'));
+test('hls-canli', async (id) => {
+  const p = await open('live.html');
+  await waitItem(p, 'hls');
+  const { f } = await grab(p, id, async (q) => { const r = dl('hls')(q); await q.waitForTimeout(6500); await q.evaluate(() => __vy.tasks[0].finishEarly()); return r; });
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  return r.info;
+});
+test('drm-reddi', async () => {
+  const p = await open('dash-drm.html');
+  await waitItem(p, 'dash');
+  await dl('dash')(p);
+  assert(await p.evaluate(() => __vy.tasks.length === 0 && [...__vy.items.values()][0].drm), 'DRM engellenmedi');
+});
+test('iframe-ust-panele', async () => {
+  const p = await open('frame.html');
+  await waitItem(p, 'hls');
+  const i = await p.evaluate(() => { const x = [...__vy.items.values()].find((y) => y.type === 'hls'); return { frame: x.frame, state: x.state, n: x.opts?.length }; });
+  assert(i.frame === '127.0.0.1' && i.state === 'ok', JSON.stringify(i));
+  return JSON.stringify(i);
+});
+for (const [id, page] of [['mse-hlsjs-tumu', 'hlsjs.html'], ['mse-dashjs-webm-tumu', 'dashjs.html']]) {
+  test(id, async () => {
+    const p = await open(page);
+    await p.waitForFunction(() => __vy.mseList.some((c) => c.bytes && c.video()?.duration > 0), null, { timeout: 10000 });
+    const { f } = await grab(p, id, (q) => q.evaluate(() => __vy.ui.grabAll(__vy.mseList.find((c) => c.bytes))));
+    const r = verify(f);
+    assert(!r.bad.length, `${r.bad.join('; ')} | ${p.errs}`);
+    return `${r.info} ${await p.evaluate(() => __vy.tasks[0].warn)}`;
+  });
+}
+test('kalici-404-kismi-kayit', async (id) => {
+  const p = await open('eksik.html');
+  await waitItem(p, 'hls');
+  const { f } = await grab(p, id, async (q) => { const r = dl('hls')(q); await q.waitForFunction(() => __vy.tasks[0]?.status === 'pause', null, { timeout: 20000 }); assert(/404/.test(await q.evaluate(() => __vy.tasks[0].note)), 'hata notu yok'); await q.evaluate(() => __vy.tasks[0].finishEarly()); return r; });
+  const r = verify(f, { dur: 12, frames: 300 });
+  assert(!r.bad.length, r.bad.join('; '));
+  return r.info;
+});
+test('diske-dogrudan-yazma', async (id) => {
+  const p = await open('ts.html');
+  await waitItem(p, 'hls');
+  // Kayıt penceresi otomatik sürülemez; aynı dosya API'sini kullanan OPFS tutamacı verilir.
+  const b64 = await p.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('x.mp4', { create: true });
+    window.showSaveFilePicker = async () => h;
+    await __vy.download([...__vy.items.values()].find((i) => i.type === 'hls'), true);
+    const b = new Uint8Array(await (await h.getFile()).arrayBuffer());
+    let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+    return btoa(s);
+  });
+  const f = path.join(out, `${id}.mp4`);
+  fs.writeFileSync(f, Buffer.from(b64, 'base64'));
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  return r.info;
+});
+test('gercek-zamanli-kayit', async (id) => {
+  const p = await open('kayit.html');
+  await p.waitForTimeout(1500);
+  const { f } = await grab(p, id, async (q) => { const r = q.evaluate(() => { __vy.ui.open(); const b = [...document.querySelectorAll('video')][0]; return __vy.download({ type: 'record', el: b }); }); await q.waitForTimeout(3000); await q.evaluate(() => __vy.tasks[0].finishEarly()); return r; });
+  const n = +sh('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', f]).stdout.trim();
+  assert(n > 40, `yalnızca ${n} kare`);
+  return `${n} kare`;
+});
+test('duraklat-devam-iptal', async (id) => {
+  const p = await open('ts.html');
+  await waitItem(p, 'hls');
+  const { f } = await grab(p, id, async (q) => { const r = dl('hls')(q); await q.evaluate(() => __vy.tasks[0].pause()); await q.waitForTimeout(700); assert(await q.evaluate(() => __vy.tasks[0].status === 'pause'), 'duraklamadı'); await q.evaluate(() => __vy.tasks[0].resume()); return r; });
+  assert(!verify(f).bad.length, 'dosya bozuk');
+  const s = await p.evaluate(async () => { const i = [...__vy.items.values()][0]; const r = __vy.download(i); await new Promise((x) => setTimeout(x, 0)); __vy.tasks[0].cancel(); await r; return __vy.tasks[0].status; });
+  assert(s === 'cancel', s);
+});
+test('arayuz', async () => {
+  const p = await open('direct.html?tt');
+  await waitItem(p, 'direct');
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await p.mouse.move(300, 150); await p.mouse.move(320, 160);
+  await p.waitForTimeout(500);
+  await p.screenshot({ path: path.join(out, 'ui-1-dugme.png') });
+  await p.close();
+  const q = await open('hlsjs.html');
+  await q.waitForFunction(() => __vy.mseList.some((c) => c.bytes));
+  await q.setViewportSize({ width: 1000, height: 720 });
+  await q.evaluate(() => { __vy.ui.open(); });
+  await q.waitForTimeout(800);
+  await q.evaluate(() => { __vy.download([...__vy.items.values()][0]); });
+  await q.waitForTimeout(1200);
+  await q.screenshot({ path: path.join(out, 'ui-2-panel.png') });
+  await q.emulateMedia({ colorScheme: 'dark' });
+  await q.setViewportSize({ width: 375, height: 700 });
+  await q.evaluate(() => { __vy.ui.showSettings = true; __vy.ui.render(); });
+  await q.waitForTimeout(300);
+  await q.screenshot({ path: path.join(out, 'ui-3-ayar-koyu.png') });
+  assert(!q.errs.length, q.errs.join());
+});
+
+// Testler birbirinden bağımsızdır; dördü aynı anda koşar.
+await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await runOne(queue.shift()); }));
+await browser.close();
+s1.close(); s2.close();
+console.log(fail ? `\n${fail} test başarısız` : '\nTüm testler geçti');
+process.exit(fail ? 1 : 0);

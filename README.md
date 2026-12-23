@@ -15,15 +15,15 @@ A Tampermonkey userscript that finds the videos on a page and downloads them wit
 
 Tampermonkey keeps the script up to date. On the first download it may ask for access to another domain, because video files are usually served from a separate host.
 
-> The script's interface is currently in Turkish. English meanings are given below.
+The interface is in Turkish when the browser language is Turkish, and in English otherwise.
 
 ## Usage
 
 - **Download:** hover over a video and click the download icon. The ring shows progress.
-- **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, *Duraklat* (Pause) and *İptal* (Cancel).
-- **Large files:** turn on *Kayıt yerini sor* (Ask where to save) to write straight to disk. Recommended above 1–2 GB.
-- **More options:** *Diğer* (More) copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
-- **See every video:** choose *Video panelini aç* (Open video panel) from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
+- **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
+- **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB.
+- **More options:** **More** copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
+- **See every video:** choose **Open video panel** from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
 
 ![Video panel with live thumbnails](docs/panel.jpg)
 
@@ -60,6 +60,8 @@ npm test
 ```
 
 Tests need Node 20+, ffmpeg and Google Chrome. They run the script in a real browser against generated streams, then check frame count, duration and audio/video sync with ffprobe. To run a single test: `node tests/run.mjs hls-aes`.
+
+User-facing strings are written as `L('Turkish', 'English')`; `npm run check` fails if one is left untranslated.
 
 Updates reach users only when `@version` increases, so bump it together with `version` in `package.json`.
 

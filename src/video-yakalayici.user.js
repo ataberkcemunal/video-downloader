@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         Video Yakalayıcı
+// @name:en      Video Downloader
 // @namespace    video-yakalayici
-// @version      1.3.0
+// @version      1.4.0
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -30,6 +31,8 @@
   if (!(W.document instanceof W.Document) || W.document.contentType === 'application/xml') return;
   const IS_TOP = W === W.top;
   const HOST = location.hostname;
+  const TURKISH = /^tr\b/i.test(navigator.language);
+  const L = (tr, en) => (TURKISH ? tr : en);
 
   // Sayfa bu işlevleri sonradan değiştirebilir; özgün hâllerini baştan sakla.
   const nativeFetch = W.fetch.bind(W);
@@ -43,24 +46,24 @@
 
   if (IS_TOP) {
     const off = settings.disabled.includes(HOST);
-    GM_registerMenuCommand(off ? `✅ ${HOST} için etkinleştir` : `🚫 ${HOST} için kapat`, () => {
+    GM_registerMenuCommand(off ? L(`✅ ${HOST} için etkinleştir`, `✅ Enable on ${HOST}`) : L(`🚫 ${HOST} için kapat`, `🚫 Disable on ${HOST}`), () => {
       settings.disabled = off ? settings.disabled.filter((h) => h !== HOST) : [...settings.disabled, HOST];
       saveSettings();
       location.reload();
     });
-    if (!off) GM_registerMenuCommand('🎬 Video panelini aç', () => ui.openPanel());
+    if (!off) GM_registerMenuCommand(L('🎬 Video panelini aç', '🎬 Open video panel'), () => ui.openPanel());
   }
   if (settings.disabled.includes(HOST)) return;
 
   // ───────────────────────────── Yardımcılar ─────────────────────────────
   class DrmError extends Error {
-    constructor() { super('Bu video DRM korumalı; indirilemez.'); }
+    constructor() { super(L('Bu video DRM korumalı; indirilemez.', 'This video is DRM-protected and can’t be downloaded.')); }
   }
   class AbortedError extends Error {
-    constructor() { super('İptal edildi'); }
+    constructor() { super(L('İptal edildi', 'Canceled')); }
   }
   class HttpError extends Error {
-    constructor(status) { super(status ? `Sunucu HTTP ${status} döndürdü` : 'Ağ hatası'); this.status = status; }
+    constructor(status) { super(status ? L(`Sunucu HTTP ${status} döndürdü`, `The server returned HTTP ${status}`) : L('Ağ hatası', 'Network error')); this.status = status; }
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -137,7 +140,7 @@
   class FileSink {
     static async pick(name) {
       const ext = name.split('.').pop();
-      const handle = await W.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Medya', accept: { [mimeOf(ext)]: [`.${ext}`] } }] });
+      const handle = await W.showSaveFilePicker({ suggestedName: name, types: [{ description: L('Medya', 'Media'), accept: { [mimeOf(ext)]: [`.${ext}`] } }] });
       const s = new FileSink();
       s.w = await handle.createWritable();
       s.pos = 0;
@@ -211,7 +214,7 @@
         if (t.kind === 'video') { const i = t.samples.findIndex((s) => s.k); t.samples = i < 0 ? [] : t.samples.slice(i); }
         return t.samples.length;
       });
-      if (!tracks.length) throw new Error('Kaydedilecek medya verisi bulunamadı');
+      if (!tracks.length) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
       const mdatSize = sink.pos - this.mdatAt;
       for (const t of tracks) {
         const a = t.samples, ts = t.timescale;
@@ -316,10 +319,10 @@
         const b = q.view();
         let size = rd32(b, 0), hdr = 8;
         const type = tag4(b, 4);
-        if (!/^[\w \-©]{4}$/.test(type)) throw new Error('MP4 verisi bozuk');
+        if (!/^[\w \-©]{4}$/.test(type)) throw new Error(L('MP4 verisi bozuk', 'The MP4 data is corrupted'));
         if (size === 1) { if (q.size < 16) { q.need = 16; break; } size = rd64(b, 8); hdr = 16; }
-        if (size < hdr) throw new Error('MP4 kutu boyutu geçersiz');
-        if (type === 'mdat' && !this.runs) throw new Error('Parçalı olmayan MP4');
+        if (size < hdr) throw new Error(L('MP4 kutu boyutu geçersiz', 'Invalid MP4 box size'));
+        if (type === 'mdat' && !this.runs) throw new Error(L('Parçalı olmayan MP4', 'The MP4 is not fragmented'));
         if (q.size < size) { q.need = size; break; }
         q.need = 0;
         const raw = q.take(size);
@@ -645,7 +648,7 @@
       while (q.size && q.size >= q.need) {
         const b = q.view();
         const id = WebmDemuxer.vint(b, 0, true), sz = id && WebmDemuxer.vint(b, id.n);
-        if (!sz) { if (b.length > 12) throw new Error('WebM verisi bozuk'); break; }
+        if (!sz) { if (b.length > 12) throw new Error(L('WebM verisi bozuk', 'The WebM data is corrupted')); break; }
         const hdr = id.n + sz.n;
         if (id.v === 0x18538067 || id.v === 0x1f43b675) { q.take(hdr); q.need = 0; continue; } // Segment, Cluster: içine gir
         if (q.size < hdr + sz.v) { q.need = hdr + sz.v; break; }
@@ -684,10 +687,10 @@
       if (!kind || seen.has(kind)) return;
       seen.add(kind);
       if (kind === 'video') {
-        if (!['V_VP8', 'V_VP9', 'V_AV1'].includes(t.codec)) throw new Error(`Desteklenmeyen WebM kodeği: ${t.codec}`);
+        if (!['V_VP8', 'V_VP9', 'V_AV1'].includes(t.codec)) throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
         t.info = { kind, timescale: 90000, entries: t.codec === 'V_AV1' ? [videoEntry('av01', t.w, t.h, box('av1C', t.priv))] : null };
       } else {
-        if (t.codec !== 'A_OPUS') throw new Error(`Desteklenmeyen WebM kodeği: ${t.codec}`);
+        if (t.codec !== 'A_OPUS') throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
         const p = t.priv, pre = p[10] | (p[11] << 8);
         const dops = box('dOps', [0, p[9]], u16(pre), [p[15], p[14], p[13], p[12], p[17], p[16], p[18]], p.subarray(19));
         t.info = { kind, timescale: 48000, entries: [audioEntry('Opus', p[9], 48000, dops)], mediaTime: pre };
@@ -698,7 +701,7 @@
       const no = WebmDemuxer.vint(d, 0), t = this.tracks[no.v];
       if (!t) return;
       const fl = d[no.n + 2];
-      if (fl & 6) throw new Error('WebM lacing desteklenmiyor');
+      if (fl & 6) throw new Error(L('WebM lacing desteklenmiyor', 'WebM lacing is not supported'));
       const sec = ((this.cluster + ((rd16(d, no.n) << 16) >> 16)) * this.scale) / 1e9;
       const data = d.subarray(no.n + 3), k = t.type === 2 || (key === null ? !!(fl & 0x80) : key);
       if (!t.info.entries) {
@@ -751,7 +754,7 @@
     for (const l of lines) {
       const i = l.indexOf(':'), tag = l[0] === '#' ? (i < 0 ? l : l.slice(0, i)) : null, v = i < 0 ? '' : l.slice(i + 1);
       if (tag === '#EXT-X-STREAM-INF') inf = attrs(v);
-      else if (tag === '#EXT-X-MEDIA') { const a = attrs(v); if (a.TYPE === 'AUDIO') audios.push({ group: a['GROUP-ID'], name: a.NAME || a.LANGUAGE || 'Ses', lang: a.LANGUAGE || '', url: a.URI ? absUrl(a.URI, base) : null, def: a.DEFAULT === 'YES' }); }
+      else if (tag === '#EXT-X-MEDIA') { const a = attrs(v); if (a.TYPE === 'AUDIO') audios.push({ group: a['GROUP-ID'], name: a.NAME || a.LANGUAGE || L('Ses', 'Audio'), lang: a.LANGUAGE || '', url: a.URI ? absUrl(a.URI, base) : null, def: a.DEFAULT === 'YES' }); }
       else if (tag === '#EXTINF') dur = parseFloat(v) || 0;
       else if (tag === '#EXT-X-DISCONTINUITY') disc++;
       else if (tag === '#EXT-X-MEDIA-SEQUENCE') seq = parseInt(v, 10) || 0;
@@ -790,7 +793,7 @@
   }
   function parseMPD(text, base) {
     const doc = parseXml(text), root = doc.documentElement;
-    if (!root || root.localName !== 'MPD') throw new Error('MPD okunamadı');
+    if (!root || root.localName !== 'MPD') throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
     const kids = (el, n) => [...el.children].filter((c) => c.localName === n);
     const iso = (s) => { const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || ''); return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null; };
     const baseOf = (el, b) => { const k = kids(el, 'BaseURL')[0]; return k ? absUrl(k.textContent.trim(), b) : b; };
@@ -863,7 +866,7 @@
       }
       return reps;
     }).filter((r) => r.length);
-    if (!periods.length) throw new Error('MPD içinde oynatılabilir akış yok');
+    if (!periods.length) throw new Error(L('MPD içinde oynatılabilir akış yok', 'The MPD has no playable stream'));
     // Sonraki dönemlerde, seçilen kaliteye en yakın akışı bul ve uç uca ekle.
     const join = (rep) => ({ ...rep, segs: periods.flatMap((p, i) => { if (!i) return rep.segs; const c = p.filter((r) => r.kind === rep.kind); const score = (r) => (r.lang === rep.lang ? 0 : 1e12) + Math.abs(r.h - rep.h) * 1e8 + Math.abs(r.bw - rep.bw); return c.length ? c.sort((a, b) => score(a) - score(b))[0].segs : []; }) });
     const pick = (k) => periods[0].filter((r) => r.kind === k).sort((a, b) => b.h - a.h || b.bw - a.bw).map(join);
@@ -926,7 +929,7 @@
   }
   const METHODS = { page: (u, o) => viaPage(u, o, 'same-origin'), cred: (u, o) => viaPage(u, o, 'include'), gm: viaGM };
   async function request(url, o = {}) {
-    if (!isHttp(url)) throw new Error('Geçersiz adres');
+    if (!isHttp(url)) throw new Error(L('Geçersiz adres', 'Invalid address'));
     const org = originOf(url);
     let order = org === location.origin ? ['page', 'gm'] : ['page', 'cred', 'gm'];
     if (location.protocol === 'https:' && url.startsWith('http:')) order = ['gm'];
@@ -997,7 +1000,7 @@
           if (e.status === 403 || e.status === 401) delete route[originOf(url)];
           if (o.optional && (e.status === 404 || e.status === 410)) return null;
           if (i < 4) { await sleep(400 * 2 ** i); continue; }
-          this.pause(`${e.message}. “Devam” ile yeniden dene.`);
+          this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
           i = -1;
         }
       }
@@ -1042,7 +1045,7 @@
   // ── Segment indirme (HLS + DASH) ──
   const keyCache = new Map();
   async function decrypt(task, data, key, seq, referer) {
-    if (!W.crypto.subtle) throw new Error('Şifreli akış yalnızca HTTPS sayfalarda çözülebilir');
+    if (!W.crypto.subtle) throw new Error(L('Şifreli akış yalnızca HTTPS sayfalarda çözülebilir', 'Encrypted streams can only be decoded on HTTPS pages'));
     if (!keyCache.has(key.url)) keyCache.set(key.url, task.get(key.url, { referer }).then((raw) => W.crypto.subtle.importKey('raw', raw, 'AES-CBC', false, ['decrypt'])));
     let k;
     try { k = await keyCache.get(key.url); } catch (e) { keyCache.delete(key.url); throw e; }
@@ -1079,7 +1082,7 @@
    */
   async function downloadStreams(task, sources, sink, name, referer) {
     for (const s of sources) s.segs = await expandWhole(task, s.segs, referer);
-    if (sources.some((s) => !s.segs.length)) throw new Error('Listede indirilecek parça yok');
+    if (sources.some((s) => !s.segs.length)) throw new Error(L('Listede indirilecek parça yok', 'The playlist has no segments to download'));
     const maps = new Map();
     const getMap = (seg) => {
       const id = `${seg.map.url}|${seg.map.range}`;
@@ -1096,7 +1099,7 @@
     let raw = false;
     for (const src of sources) {
       const f = await load({ src, seg: src.segs[0] });
-      if (!f) throw new Error('İlk parça alınamadı');
+      if (!f) throw new Error(L('İlk parça alınamadı', 'Couldn’t get the first segment'));
       src.type = sniff(f.map ? f.map.data : f.data);
       const dem = makeDemuxer(src.type);
       if (!dem) { raw = true; continue; }
@@ -1138,8 +1141,8 @@
     if (raw) {
       const ext = { ts: 'ts', mp4: 'mp4', webm: 'webm', aac: 'aac', mp3: 'mp3' };
       const base = name.replace(/\.[^.]+$/, '');
-      sources.forEach((s, i) => { s.sink = i ? new BlobSink() : sink; s.name = `${base}${i ? '.ses' : ''}.${ext[s.type] || 'ts'}`; });
-      task.warn = sources.length > 1 ? 'Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.' : 'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).';
+      sources.forEach((s, i) => { s.sink = i ? new BlobSink() : sink; s.name = `${base}${i ? L('.ses', '.audio') : ''}.${ext[s.type] || 'ts'}`; });
+      task.warn = sources.length > 1 ? L('Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.', 'This codec can’t be merged, so audio and video were saved as separate files.') : L('Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).', 'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).');
       await pool(task, jobs(), load, async ({ src, seg }, v) => {
         seg.p = null;
         task.done++;
@@ -1163,7 +1166,7 @@
       if (!src.dem || newGroup) {
         const old = src.dem;
         src.dem = makeDemuxer(v.map ? sniff(v.map.data) : sniff(v.data) || src.type);
-        if (!src.dem) throw new Error('Akış biçimi yarıda değişti');
+        if (!src.dem) throw new Error(L('Akış biçimi yarıda değişti', 'The stream format changed partway through'));
         if (old instanceof Mp4Demuxer && src.dem instanceof Mp4Demuxer && v.map && v.map.id === src.mapId) src.dem.tracks = old.tracks;
         if (!(v.map && v.map.id === src.mapId && src.dem instanceof Mp4Demuxer)) src.mapId = null;
       }
@@ -1178,8 +1181,8 @@
       for (const b of got) await w.addBatch(src.key, keepKinds(b, src.accept), seg.off ?? src.shift ?? 0);
     });
     for (const src of sources) if (src.dem) for (const b of src.dem.flush()) await w.addBatch(src.key, keepKinds(b, src.accept), src.shift || 0);
-    if (missing) task.warn = `${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`;
-    task.note = 'Dosya hazırlanıyor…';
+    if (missing) task.warn = L(`${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`, `${missing} ${missing === 1 ? 'segment was' : 'segments were'} missing on the server, so the file may have short gaps.`);
+    task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
     const { duration } = await w.finish();
     task.note = fmtTime(duration);
     await sink.close(name, mimeOf(name.split('.').pop()));
@@ -1195,8 +1198,8 @@
       const gen = (function* () { for (let i = 0; i < task.total; i++) yield [i * step, Math.min(size, (i + 1) * step) - 1]; })();
       await pool(task, gen, (range) => task.get(url, { range, referer, exact: true }), async (_, data) => { await sink.write(data); task.done++; });
     } else if (size > 1.5 * 2 ** 30 && sink instanceof BlobSink) {
-      task.note = 'Tarayıcının indirme yöneticisine devredildi';
-      await new Promise((res, rej) => GM_download({ url, name, headers: { Referer: referer }, onload: res, onerror: (e) => rej(new Error(`Tarayıcı indiremedi: ${e?.error || 'bilinmeyen hata'}`)) }));
+      task.note = L('Tarayıcının indirme yöneticisine devredildi', 'Handed over to the browser’s download manager');
+      await new Promise((res, rej) => GM_download({ url, name, headers: { Referer: referer }, onload: res, onerror: (e) => rej(new Error(L(`Tarayıcı indiremedi: ${e?.error || 'bilinmeyen hata'}`, `The browser couldn’t download it: ${e?.error || 'unknown error'}`))) }));
       return;
     } else {
       const r = await request(url, { referer, long: true, signal: task.signal, onBytes: (n) => task.addBytes(n), onChunk: (c) => sink.write(c) });
@@ -1288,7 +1291,7 @@
     cap.busy = true;
     try {
       const recs = cap.buffers.filter((b) => b.log.length);
-      if (!recs.length) throw new Error('Henüz yakalanmış veri yok');
+      if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
       const all = recs.flatMap((r, i) => r.log.map((e) => ({ r, e, i }))).sort((a, b) => a.e.n - b.e.n);
       const w = new Mp4Writer(sink);
       await w.begin();
@@ -1303,13 +1306,13 @@
         if (!s || s.mime !== e.mime) {
           const type = /webm/.test(e.mime) ? 'webm' : /mp4/.test(e.mime) ? 'mp4' : /mp2t/.test(e.mime) ? 'ts' : /aac/.test(e.mime) ? 'aac' : sniff(data);
           const dem = makeDemuxer(type);
-          if (!dem) throw new Error(`Desteklenmeyen akış türü: ${e.mime}`);
+          if (!dem) throw new Error(L(`Desteklenmeyen akış türü: ${e.mime}`, `Unsupported stream type: ${e.mime}`));
           state.set(r, (s = { dem, mime: e.mime }));
         }
         for (const b of s.dem.push(data)) await w.addBatch(i, b, e.off || 0);
       }
       const { tracks, duration } = await w.finish();
-      if (tracks.some((t) => t.entries.length > 1)) task.warn = 'Yakalama sırasında kalite değişmiş; bazı oynatıcılarda sorun olursa kaliteyi sabitleyip yeniden dene.';
+      if (tracks.some((t) => t.entries.length > 1)) task.warn = L('Yakalama sırasında kalite değişmiş; bazı oynatıcılarda sorun olursa kaliteyi sabitleyip yeniden dene.', 'The quality changed during capture. If the file doesn’t play well, lock the quality in the player and try again.');
       task.note = fmtTime(duration);
       await sink.close(name, mimeOf(name.split('.').pop()));
     } catch (e) { if (e instanceof DrmError) cap.drm = true; throw e; } finally { cap.busy = false; }
@@ -1318,8 +1321,8 @@
   /** Videoyu tampon ucuna atlata atlata sonuna kadar yükletir. */
   async function walkCapture(task, cap) {
     const v = cap.video();
-    if (!v) throw new Error('Bu akışa bağlı video öğesi bulunamadı');
-    if (!isFinite(v.duration)) throw new Error('Canlı yayında menüdeki “Yakalanan kısmı indir” seçeneğini kullan');
+    if (!v) throw new Error(L('Bu akışa bağlı video öğesi bulunamadı', 'Couldn’t find the video for this stream'));
+    if (!isFinite(v.duration)) throw new Error(L('Canlı yayında menüdeki “Yakalanan kısmı indir” seçeneğini kullan', 'For live video, use “Download captured part” in the menu'));
     const was = { t: v.currentTime, muted: v.muted, paused: v.paused };
     v.muted = true;
     cap.busy = true;
@@ -1327,16 +1330,16 @@
     try {
       while (!task.stopped) {
         await task.gate();
-        if (cap.full) { task.warn = 'Yakalama bellek sınırına ulaştı; dosya eksik olabilir. Sınırı ayarlardan artırabilirsin.'; break; }
+        if (cap.full) { task.warn = L('Yakalama bellek sınırına ulaştı; dosya eksik olabilir. Sınırı ayarlardan artırabilirsin.', 'Capture reached its memory limit, so the file may be incomplete. You can raise the limit in Settings.'); break; }
         const rs = cap.covered(), dur = v.duration;
         const head = rs.find((r) => r[0] <= 0.6);
         const end = head ? head[1] : 0;
-        task.done = Math.floor(end); task.total = Math.ceil(dur); task.note = `Yükleniyor: ${fmtTime(end)} / ${fmtTime(dur)}`;
+        task.done = Math.floor(end); task.total = Math.ceil(dur); task.note = L(`Yükleniyor: ${fmtTime(end)} / ${fmtTime(dur)}`, `Loading: ${fmtTime(end)} / ${fmtTime(dur)}`);
         if (end >= dur - 0.6) break;
         const have = cap.seconds();
         if (have > last + 0.05) { last = have; stall = Date.now(); }
         const idle = Date.now() - stall;
-        if (idle > 45000) { task.warn = 'Video sonuna kadar yüklenemedi; yalnızca yakalanan bölüm kaydedildi. Sayfayı yenileyip yeniden deneyebilirsin.'; break; }
+        if (idle > 45000) { task.warn = L('Video sonuna kadar yüklenemedi; yalnızca yakalanan bölüm kaydedildi. Sayfayı yenileyip yeniden deneyebilirsin.', 'The video didn’t load to the end, so only the captured part was saved. Reload the page to try again.'); break; }
         const target = Math.max(0, end - 0.5);
         if (Math.abs(v.currentTime - target) > 2.5 || idle > 6000) { v.currentTime = target; if (idle > 6000) await sleep(1500); }
         if (v.paused) v.play().catch(() => {});
@@ -1407,7 +1410,7 @@
   }
 
   const codecName = (c) => (/avc[13]/.test(c) ? 'H.264' : /hvc1|hev1|dvh/.test(c) ? 'H.265' : /vp0?9/.test(c) ? 'VP9' : /av01/.test(c) ? 'AV1' : '');
-  const optLabel = (o, dur) => [o.h ? `${o.h}p${o.fps > 31 ? Math.round(o.fps) : ''}` : o.bw ? `${Math.round(o.bw / 1000)} kbps` : 'Özgün kalite', codecName(o.codecs || ''), dur && (o.avg || o.bw) ? `~${fmtSize(((o.avg || o.bw) * dur) / 8)}` : ''].filter(Boolean).join(' · ');
+  const optLabel = (o, dur) => [o.h ? `${o.h}p${o.fps > 31 ? Math.round(o.fps) : ''}` : o.bw ? `${Math.round(o.bw / 1000)} kbps` : L('Özgün kalite', 'Original quality'), codecName(o.codecs || ''), dur && (o.avg || o.bw) ? `~${fmtSize(((o.avg || o.bw) * dur) / 8)}` : ''].filter(Boolean).join(' · ');
 
   /** Manifesti okuyup kalite seçeneklerini, dosyalarda boyutu öğrenir. */
   function resolveItem(it) {
@@ -1419,12 +1422,12 @@
       try {
         if (it.type === 'direct') {
           const p = await probe(it.url, it.referer);
-          if (/^text\/|json|mpegurl/.test(p.type) && !p.ranged) throw new Error('Adres bir video dosyası değil');
+          if (/^text\/|json|mpegurl/.test(p.type) && !p.ranged) throw new Error(L('Adres bir video dosyası değil', 'The address isn’t a video file'));
           it.size = p.size;
         } else {
           const text = it.text || (await getText(it.url, { referer: it.referer }));
           if (it.type === 'hls') {
-            if (!/^\s*#EXTM3U/.test(text)) throw new Error('Geçerli bir m3u8 değil');
+            if (!/^\s*#EXTM3U/.test(text)) throw new Error(L('Geçerli bir m3u8 değil', 'Not a valid m3u8'));
             const pl = parseM3U8(text, it.url);
             it.drm = pl.drm;
             if (pl.master) {
@@ -1433,7 +1436,7 @@
               const m = parseM3U8(await getText(pl.variants[0].url, { referer: it.referer }), pl.variants[0].url);
               Object.assign(it, { duration: m.duration, live: m.live, drm: pl.drm || m.drm });
               it.opts = pl.variants.map((v) => ({ ...v, label: optLabel(v, m.live ? 0 : m.duration) }));
-            } else Object.assign(it, { duration: pl.duration, live: pl.live, opts: [{ url: it.url, label: 'Özgün kalite' }] });
+            } else Object.assign(it, { duration: pl.duration, live: pl.live, opts: [{ url: it.url, label: L('Özgün kalite', 'Original quality') }] });
           } else {
             const mpd = parseMPD(text, it.url);
             Object.assign(it, { mpd, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
@@ -1441,7 +1444,7 @@
           }
           const auds = it.mpd ? it.mpd.audios.map((a) => ({ ...a, name: [a.lang, `${Math.round(a.bw / 1000)} kbps`].filter(Boolean).join(' · ') })) : null;
           if (auds) it.audios = auds;
-          if (it.mpd || it.master?.audios.length || it.type === 'hls') it.opts.push({ audioOnly: true, label: 'Yalnızca ses (M4A)' });
+          if (it.mpd || it.master?.audios.length || it.type === 'hls') it.opts.push({ audioOnly: true, label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
         }
         it.state = 'ok';
       } catch (e) { it.state = 'err'; it.error = e.message; }
@@ -1484,7 +1487,7 @@
     if (toDisk) {
       try { sink = await FileSink.pick(name); } catch (e) {
         if (e.name === 'AbortError') return;
-        ui.toast('Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.');
+        ui.toast(L('Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.', 'You can’t choose a location in this frame. The file will go to your Downloads folder.'));
       }
     }
     const task = new Task(name);
@@ -1515,7 +1518,7 @@
     }
     if (it.state !== 'ok') { await resolveItem(it); if (it.state !== 'ok') return ui.toast(it.error); }
     if (it.drm) return ui.toast(new DrmError().message);
-    if (it.type === 'dash' && it.live) return ui.toast('Canlı DASH yayını için videonun menüsünde Diğer → “Yakalanan kısmı indir” seçeneğini kullan.');
+    if (it.type === 'dash' && it.live) return ui.toast(L('Canlı DASH yayını için videonun menüsünde Diğer → “Yakalanan kısmı indir” seçeneğini kullan.', 'For live DASH, use More → “Download captured part” in the video’s menu.'));
     const o = it.opts[it.opt];
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
     return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
@@ -1558,8 +1561,8 @@
     if (it) return download(it, settings.askWhere, v);
     if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, settings.askWhere, v);
     const rec = recordItems.get(v);
-    if (rec) { ui.toast('Bu video gerçek zamanlı kaydediliyor. Bitirmek için düğmeye yeniden bas.'); return download(rec, settings.askWhere, v); }
-    return ui.toast('Video henüz yüklenmedi. Oynatıp yeniden dene.');
+    if (rec) { ui.toast(L('Bu video gerçek zamanlı kaydediliyor. Bitirmek için düğmeye yeniden bas.', 'Recording this video in real time. Click the button again to finish.')); return download(rec, settings.askWhere, v); }
+    return ui.toast(L('Video henüz yüklenmedi. Oynatıp yeniden dene.', 'The video hasn’t loaded yet. Play it and try again.'));
   }
 
   // ───────────────────────────── Sayfa kancaları ─────────────────────────────
@@ -1764,7 +1767,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.host.style.cssText = 'all:initial!important;position:static!important';
       const root = this.host.attachShadow({ mode: 'closed' });
       try { const s = new CSSStyleSheet(); s.replaceSync(CSS); root.adoptedStyleSheets = [s]; } catch { root.append(h('style', { textContent: CSS })); }
-      this.dockGo = h('button', { className: 'go', title: 'İndirmeler', ariaLabel: 'İndirmeler', onclick: () => { this.dockOpen = this.dockOpen === 'tasks' ? null : 'tasks'; this.highlight(null); this.render(); } }, icon('down'), ring());
+      this.dockGo = h('button', { className: 'go', title: L('İndirmeler', 'Downloads'), ariaLabel: L('İndirmeler', 'Downloads'), onclick: () => { this.dockOpen = this.dockOpen === 'tasks' ? null : 'tasks'; this.highlight(null); this.render(); } }, icon('down'), ring());
       this.dockMenu = h('div', { className: 'menu glass', hidden: true });
       this.dock = h('div', { className: 'dock busy', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
       this.mark = h('div', { className: 'mark', hidden: true });
@@ -1806,19 +1809,19 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     fill(el, sig, build) { if (el._sig !== sig) { el._sig = sig; el.replaceChildren(...build().flat().filter(Boolean)); } },
     pick(fn) { return () => { this.closeMenus(); Promise.resolve(fn()).then((t) => { if (t?.status === 'err') this.toast(t.note); }); }; },
     links(it) {
-      return [this.row('Bağlantıyı kopyala', '', () => { GM_setClipboard(it.url); this.toast('Bağlantı kopyalandı'); }),
-        this.row('yt-dlp komutunu kopyala', '', () => { GM_setClipboard(`yt-dlp --referer ${shellQuote(it.referer)} -- ${shellQuote(it.url)}`); this.toast('Komut kopyalandı'); })];
+      return [this.row(L('Bağlantıyı kopyala', 'Copy link'), '', () => { GM_setClipboard(it.url); this.toast(L('Bağlantı kopyalandı', 'Link copied')); }),
+        this.row(L('yt-dlp komutunu kopyala', 'Copy yt-dlp command'), '', () => { GM_setClipboard(`yt-dlp --referer ${shellQuote(it.referer)} -- ${shellQuote(it.url)}`); this.toast(L('Komut kopyalandı', 'Command copied')); })];
     },
     /** Kalite satırları; aynı çözünürlük ve kodekten yalnızca en iyisi gösterilir. */
     options(it, v) {
-      if (it.type === 'direct' || it.type === 'blob') return [this.row('Özgün dosya', [extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '), this.pick(() => download(it, settings.askWhere, v)))];
+      if (it.type === 'direct' || it.type === 'blob') return [this.row(L('Özgün dosya', 'Original file'), [extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '), this.pick(() => download(it, settings.askWhere, v)))];
       const best = new Set();
       return it.opts.map((o, i) => {
-        const [name, ...rest] = o.audioOnly ? ['Yalnızca ses', 'M4A'] : o.label.split(' · ');
+        const [name, ...rest] = o.audioOnly ? [L('Yalnızca ses', 'Audio only'), 'M4A'] : o.label.split(' · ');
         const k = `${name}${rest[0]}`;
         if (best.has(k)) return null;
         best.add(k);
-        return this.row(name, it.live ? 'canlı' : rest.join(' · '), this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)));
+        return this.row(name, it.live ? L('canlı', 'live') : rest.join(' · '), this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)));
       });
     },
     taskView(t) {
@@ -1830,23 +1833,23 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         h('div', { className: t.status === 'err' ? 'n bad' : 'n' }),
         t.warn && this.note(t.warn),
         t.active && !t.stopped && h('div', { className: 'act' },
-          live ? h('button', { onclick: () => t.finishEarly() }, 'Bitir ve kaydet') : t.status === 'pause' ? h('button', { onclick: () => t.resume() }, 'Devam') : h('button', { onclick: () => t.pause() }, 'Duraklat'),
-          t.status === 'pause' && t.done ? h('button', { title: 'Şu ana kadar ineni kaydet', onclick: () => t.finishEarly() }, 'Kaydet') : null,
-          h('button', { onclick: () => t.cancel() }, 'İptal')),
-        !t.active && h('div', { className: 'act' }, h('button', { onclick: () => { tasks.splice(tasks.indexOf(t), 1); this.render(); } }, 'Kapat')),
+          live ? h('button', { onclick: () => t.finishEarly() }, L('Bitir ve kaydet', 'Finish and save')) : t.status === 'pause' ? h('button', { onclick: () => t.resume() }, L('Devam', 'Resume')) : h('button', { onclick: () => t.pause() }, L('Duraklat', 'Pause')),
+          t.status === 'pause' && t.done ? h('button', { title: L('Şu ana kadar ineni kaydet', 'Save what has downloaded so far'), onclick: () => t.finishEarly() }, L('Kaydet', 'Save')) : null,
+          h('button', { onclick: () => t.cancel() }, L('İptal', 'Cancel'))),
+        !t.active && h('div', { className: 'act' }, h('button', { onclick: () => { tasks.splice(tasks.indexOf(t), 1); this.render(); } }, L('Kapat', 'Close'))),
       ]);
-      box.querySelector('small').textContent = pct ? `%${Math.floor(pct)}` : '';
+      box.querySelector('small').textContent = pct ? L(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`) : '';
       const bar = box.querySelector('.bar i');
       if (bar) bar.style.width = `${pct}%`;
       const left = t.status === 'run' && t.done > 2 && pct ? ((Date.now() - t.started) / t.done) * (t.total - t.done) / 1000 : 0;
-      box.querySelector('.n').textContent = [t.status === 'pause' && !t.note ? 'Duraklatıldı' : '', fmtSize(t.bytes), t.status === 'run' && t.speed ? `${fmtSize(t.speed)}/sn` : '', left > 1 ? `${fmtTime(left)} kaldı` : '', t.note].filter(Boolean).join(' · ') || 'Hazırlanıyor…';
+      box.querySelector('.n').textContent = [t.status === 'pause' && !t.note ? L('Duraklatıldı', 'Paused') : '', fmtSize(t.bytes), t.status === 'run' && t.speed ? L(`${fmtSize(t.speed)}/sn`, `${fmtSize(t.speed)}/s`) : '', left > 1 ? L(`${fmtTime(left)} kaldı`, `${fmtTime(left)} left`) : '', t.note].filter(Boolean).join(' · ') || L('Hazırlanıyor…', 'Preparing…');
       return box;
     },
     settingsRows(back) {
       const num = (k, label, min, max) => h('label', { className: 'i' }, h('b', {}, label), h('input', { type: 'number', min, max, value: settings[k], onchange: (e) => { settings[k] = Math.min(max, Math.max(min, Math.round(+e.target.value) || DEFAULTS[k])); e.target.value = settings[k]; saveSettings(); } }));
-      return [this.row('‹ Geri', '', back), num('threads', 'Paralel parça', 1, 16), num('mseLimitMB', 'Akış belleği (MB)', 100, 8192),
-        this.check('mse', 'Oynatıcı akışını yakala', 'Sayfa yenilenince geçerli olur'),
-        this.row('Bu sitede kapat', '', () => { settings.disabled.push(HOST); saveSettings(); location.reload(); }, 'Tampermonkey menüsünden yeniden açılır')];
+      return [this.row(L('‹ Geri', '‹ Back'), '', back), num('threads', L('Paralel parça', 'Parallel segments'), 1, 16), num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)'), 100, 8192),
+        this.check('mse', L('Oynatıcı akışını yakala', 'Capture player stream'), L('Sayfa yenilenince geçerli olur', 'Takes effect after you reload the page')),
+        this.row(L('Bu sitede kapat', 'Disable on this site'), '', () => { settings.disabled.push(HOST); saveSettings(); location.reload(); }, L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'))];
     },
     check(k, label, title) { return h('label', { className: 'i', title: title || '' }, h('b', {}, label), h('input', { type: 'checkbox', checked: settings[k], onchange: (e) => { settings[k] = e.target.checked; saveSettings(); } })); },
 
@@ -1862,12 +1865,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const now = v.videoHeight ? `${v.videoHeight}p` : '';
       if (this.view === 'more') {
         this.fill(menu, ['more', it?.key, cap?.key, maybe.length, !!rec].join('|'), () => [
-          this.row('‹ Geri', '', go('main')),
+          this.row(L('‹ Geri', '‹ Back'), '', go('main')),
           ...(it?.url ? this.links(it) : []),
-          it && cap && isFinite(v.duration) && this.row('Oynatıcı akışından indir', now, this.pick(() => grabAll(cap, v)), 'Bağlantı çalışmazsa kullan'),
-          cap && this.row('Yakalanan kısmı indir', '', this.pick(() => download(cap, settings.askWhere, v))),
-          ...maybe.flatMap((i) => [this.note(`Bu videoya ait olabilir: ${fileOf(i.url)}`), ...this.options(i, v)]),
-          this.row('Ayarlar', '›', go('set')),
+          it && cap && isFinite(v.duration) && this.row(L('Oynatıcı akışından indir', 'Download player stream'), now, this.pick(() => grabAll(cap, v)), L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work')),
+          cap && this.row(L('Yakalanan kısmı indir', 'Download captured part'), '', this.pick(() => download(cap, settings.askWhere, v))),
+          ...maybe.flatMap((i) => [this.note(L(`Bu videoya ait olabilir: ${fileOf(i.url)}`, `Might belong to this video: ${fileOf(i.url)}`)), ...this.options(i, v)]),
+          this.row(L('Ayarlar', 'Settings'), '›', go('set')),
         ]);
         return;
       }
@@ -1876,12 +1879,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         const out = [];
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
         else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
-        else if (busy) out.push(this.note('Kaliteler okunuyor…'));
-        else if (cap) out.push(isFinite(v.duration) ? this.row('Şu anki kalite', now, this.pick(() => grabAll(cap, v)), 'Kaliteyi değiştirmek için önce oynatıcıdan seç') : this.row('Yakalanan kısmı indir', now, this.pick(() => download(cap, settings.askWhere, v))));
-        else if (rec) out.push(this.row('Kaydı başlat', 'gerçek zamanlı', this.pick(() => download(rec, settings.askWhere, v))));
-        else out.push(this.note('Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.'));
-        if (auds.length > 1) out.push(h('div', { className: 'i' }, h('select', { ariaLabel: 'Ses izi', onchange: (e) => { it.aud = +e.target.value; } }, auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, `Ses: ${a.name}`)))));
-        out.push(h('hr', {}), this.check('askWhere', 'Kayıt yerini sor', 'Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir'), this.row('Diğer', '›', go('more')));
+        else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
+        else if (cap) out.push(isFinite(v.duration) ? this.row(L('Şu anki kalite', 'Current quality'), now, this.pick(() => grabAll(cap, v)), L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first')) : this.row(L('Yakalanan kısmı indir', 'Download captured part'), now, this.pick(() => download(cap, settings.askWhere, v))));
+        else if (rec) out.push(this.row(L('Kaydı başlat', 'Start recording'), L('gerçek zamanlı', 'real time'), this.pick(() => download(rec, settings.askWhere, v))));
+        else out.push(this.note(L('Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.', 'The video hasn’t loaded yet. Play it to see the options here.')));
+        if (auds.length > 1) out.push(h('div', { className: 'i' }, h('select', { ariaLabel: L('Ses izi', 'Audio track'), onchange: (e) => { it.aud = +e.target.value; } }, auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))))));
+        out.push(h('hr', {}), this.check('askWhere', L('Kayıt yerini sor', 'Ask where to save'), L('Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir', 'Writes straight to disk. Recommended for videos over 1–2 GB')), this.row(L('Diğer', 'More'), '›', go('more')));
         return out;
       });
     },
@@ -1907,14 +1910,14 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const rest = [...items.values()].filter((i) => !linked.has(i)).sort((a, b) => !!a.maybe - !!b.maybe || b.at - a.at).slice(0, 40);
       const loose = running.filter((t) => !vids.includes(t.el?.deref()));
       const sig = (i) => i.key + i.state + (i.size || '') + (i.duration || '');
-      if (!this.top) this.top = h('div', { className: 'top' }, h('b', {}), h('button', { title: 'Kapat', ariaLabel: 'Kapat', onclick: () => { this.dockOpen = this.panelFor = null; this.highlight(null); this.render(); } }, '✕'));
-      this.top.firstChild.textContent = vids.length ? `${vids.length} video` : 'Video Yakalayıcı';
+      if (!this.top) this.top = h('div', { className: 'top' }, h('b', {}), h('button', { title: L('Kapat', 'Close'), ariaLabel: L('Kapat', 'Close'), onclick: () => { this.dockOpen = this.panelFor = null; this.highlight(null); this.render(); } }, '✕'));
+      this.top.firstChild.textContent = vids.length ? L(`${vids.length} video`, `${vids.length} ${vids.length === 1 ? 'video' : 'videos'}`) : L('Video Yakalayıcı', 'Video Downloader');
       const cards = vids.map((v) => this.card(v));
       const nodes = [this.top, ...loose.map((t) => this.taskView(t)), ...cards];
       this.restEl ||= h('div', {});
       this.fill(this.restEl, rest.map(sig).join() + vids.length, () => [
-        vids.length || rest.length ? null : this.note('Henüz video bulunamadı. Videoyu oynatınca burada görünür.'),
-        rest.length && this.note(vids.length ? 'Bir videoyla eşleşmeyen bağlantılar' : 'Bulunan bağlantılar'),
+        vids.length || rest.length ? null : this.note(L('Henüz video bulunamadı. Videoyu oynatınca burada görünür.', 'No videos found yet. Play one and it will appear here.')),
+        rest.length && this.note(vids.length ? L('Bir videoyla eşleşmeyen bağlantılar', 'Links not matched to a video') : L('Bulunan bağlantılar', 'Links found')),
         ...rest.map((i) => this.linkRow(i)),
       ]);
       nodes.push(this.restEl);
@@ -1924,7 +1927,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     },
     linkRow(i) {
       const kind = i.type === 'direct' ? extOf(i.url).toUpperCase() : i.type.toUpperCase();
-      const row = this.row(i.url ? fileOf(i.url) : 'Bellekteki video', i.state === 'err' ? 'açılamadı' : [i.frame, kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '), this.pick(() => download(i, settings.askWhere, null)), i.url);
+      const row = this.row(i.url ? fileOf(i.url) : L('Bellekteki video', 'Video in memory'), i.state === 'err' ? L('açılamadı', 'couldn’t open') : [i.frame, kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '), this.pick(() => download(i, settings.askWhere, null)), i.url);
       // Gömülü oynatıcıdaki video: üstüne gelince iframe çerçevelenir.
       const frame = i.win && [...document.querySelectorAll('iframe')].find((f) => f.contentWindow === i.win);
       if (frame) { row.onpointerenter = () => this.highlight(frame); row.onpointerleave = () => this.highlight(null); }
@@ -1933,9 +1936,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     card(v) {
       let c = this.cards.get(v);
       if (!c) {
-        const thumb = h('button', { className: 'th', title: 'Sayfada göster', ariaLabel: 'Sayfada göster', onclick: () => this.show(v) });
+        const thumb = h('button', { className: 'th', title: L('Sayfada göster', 'Show on page'), ariaLabel: L('Sayfada göster', 'Show on page'), onclick: () => this.show(v) });
         const go = h('button', { className: 'go', onclick: () => { const t = this.taskOf(v); if (t && !t.live && t.active) this.expand(v); else this.pinClick(v); } });
-        const more = h('button', { className: 'more', title: 'Kalite ve seçenekler', ariaLabel: 'Kalite ve seçenekler', ariaExpanded: 'false', onclick: () => this.expand(v) }, icon('chev'));
+        const more = h('button', { className: 'more', title: L('Kalite ve seçenekler', 'Quality and options'), ariaLabel: L('Kalite ve seçenekler', 'Quality and options'), ariaExpanded: 'false', onclick: () => this.expand(v) }, icon('chev'));
         const text = h('div', {}, h('div', { className: 'name' }), h('div', { className: 'meta' })), sub = h('div', { className: 'sub', hidden: true });
         c = h('div', { className: 'card', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) }, thumb, text, h('div', { className: 'cap' }, go, more), sub);
         Object.assign(c, { thumb, go, more, sub });
@@ -1947,7 +1950,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const t = this.taskOf(v), it = itemOf(v);
       const set = (q, x) => { const e = c.querySelector(q); if (e.textContent !== x) e.textContent = x; };
       set('.name', v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video');
-      set('.meta', t?.active ? [t.total && !t.live ? `%${Math.floor((t.done / t.total) * 100)}` : '', t.status === 'pause' ? 'Duraklatıldı' : t.speed ? `${fmtSize(t.speed)}/sn` : 'Hazırlanıyor…'].filter(Boolean).join(' · ')
+      set('.meta', t?.active ? [t.total && !t.live ? L(`%${Math.floor((t.done / t.total) * 100)}`, `${Math.floor((t.done / t.total) * 100)}%`) : '', t.status === 'pause' ? L('Duraklatıldı', 'Paused') : t.speed ? L(`${fmtSize(t.speed)}/sn`, `${fmtSize(t.speed)}/s`) : L('Hazırlanıyor…', 'Preparing…')].filter(Boolean).join(' · ')
         : [v.videoHeight ? `${v.videoHeight}p` : '', it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '', fmtSize(it?.size)].filter(Boolean).join(' · '));
       const open = this.panelFor === v;
       c.sub.hidden = !open;
@@ -1974,7 +1977,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           try { b.pic.getContext('2d').drawImage(v, 0, 0, 192, H); } catch { /* kare hazır değil */ }
         }
       }
-      const d = isFinite(v.duration) ? fmtTime(v.duration) : v.duration ? 'canlı' : '';
+      const d = isFinite(v.duration) ? fmtTime(v.duration) : v.duration ? L('canlı', 'live') : '';
       b.lastChild.hidden = !d;
       if (b.lastChild.textContent !== d) b.lastChild.textContent = d;
     },
@@ -1993,7 +1996,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     taskOf: (v) => tasks.find((t) => t.el?.deref() === v && (t.active || (t.status !== 'cancel' && Date.now() - t.endedAt < 4000))),
     makePin(v) {
       const go = h('button', { className: 'go', onclick: (e) => { e.stopPropagation(); this.pinClick(v); } });
-      const more = h('button', { className: 'more', title: 'Kalite ve seçenekler', ariaLabel: 'Kalite ve seçenekler', ariaExpanded: 'false', onclick: (e) => { e.stopPropagation(); this.toggleMenu(v); } }, icon('chev'));
+      const more = h('button', { className: 'more', title: L('Kalite ve seçenekler', 'Quality and options'), ariaLabel: L('Kalite ve seçenekler', 'Quality and options'), ariaExpanded: 'false', onclick: (e) => { e.stopPropagation(); this.toggleMenu(v); } }, icon('chev'));
       const p = h('div', { className: 'pin' }, h('div', { className: 'cap glass' }, go, more), h('div', { className: 'menu glass', hidden: true }));
       p.go = go; p.more = more; p.menu = p.lastChild;
       this.wrap.append(p);
@@ -2049,8 +2052,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (b._st !== st) {
         b._st = st;
         const [cls, ic, tip] = {
-          idle: ['', 'down', 'Videoyu indir'], wait: ['busy spin', 'down', 'Hazırlanıyor'], run: ['busy', 'down', 'İniyor — ayrıntı için tıkla'],
-          live: ['busy spin', 'stop', 'Kaydediliyor — bitirmek için tıkla'], pause: ['bad', 'bad', 'Duraklatıldı — ayrıntı için tıkla'], done: ['ok', 'ok', 'İndirildi'], err: ['bad', 'bad', 'İndirilemedi — ayrıntı için tıkla'],
+          idle: ['', 'down', L('Videoyu indir', 'Download video')], wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')], run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
+          live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')], pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')], done: ['ok', 'ok', L('İndirildi', 'Downloaded')], err: ['bad', 'bad', L('İndirilemedi — ayrıntı için tıkla', 'Download failed. Click for details')],
         }[st];
         b.className = `${base} ${cls}`;
         b.go.title = b.go.ariaLabel = tip;

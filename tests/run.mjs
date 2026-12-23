@@ -81,8 +81,8 @@ const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.he
 ${src}\n})();`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 
-async function open(page) {
-  const ctx = await browser.newContext({ acceptDownloads: true });
+async function open(page, locale = 'tr-TR') {
+  const ctx = await browser.newContext({ acceptDownloads: true, locale });
   const p = await ctx.newPage();
   p.errs = [];
   p.on('pageerror', (e) => p.errs.push(e.message));
@@ -293,6 +293,30 @@ test('mini-menu-kalite', async (id) => {
   assert(!p.errs.length, p.errs.join());
   return r.info;
 });
+// Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.
+const TR_WORDS = /[çğıöşüÇĞİÖŞÜ]|\b(Devam|Kaydet|Kapat|Geri|Ses|Duraklat|kopyala|sn)\b|%\d/;
+for (const [locale, want, other] of [['en-US', /Audio only[\s\S]*Ask where to save[\s\S]*More/, TR_WORDS], ['de-DE', /Audio only/, TR_WORDS], ['tr-TR', /Yalnızca ses[\s\S]*Kayıt yerini sor[\s\S]*Diğer/, /Audio|Ask|More|Settings|Copy/]]) {
+  test(`dil-${locale}`, async () => {
+    const p = await open('coklu.html', locale);
+    await p.setViewportSize({ width: 900, height: 620 });
+    await p.waitForFunction(() => v1.readyState >= 2);
+    const seenText = [];
+    const collect = async () => { await p.waitForTimeout(250); seenText.push(await p.evaluate(() => [...__vy.ui.wrap.querySelectorAll('*')].flatMap((e) => [e.title, e.ariaLabel, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter((x) => x && x !== document.title && !x.includes('[360p]')).join('\n'))); };
+    const b = await hoverPin(p, 'v1');
+    await p.mouse.click(b.x + 48, b.y + 18);
+    await p.waitForTimeout(600);
+    await collect();
+    assert(want.test(seenText[0]), `beklenen metin yok: ${seenText[0]}`);
+    for (const i of [0, 1]) { const m = await menuRows(p); const last = m.rows.filter((x) => /›$/.test(x.t)).pop(); await p.mouse.click(last.x, last.y); await collect(); }
+    await p.evaluate(() => { __vy.download([...__vy.items.values()].find((x) => x.type === 'hls'), false, v1); __vy.tasks[0].pause(); });
+    await collect();
+    await p.evaluate(() => { __vy.tasks[0].cancel(); __vy.ui.openPanel(); });
+    await collect();
+    const bad = seenText.join('\n').split('\n').filter((x) => other.test(x));
+    assert(!bad.length, `yanlış dilde: ${[...new Set(bad)].join(' | ')}`);
+    assert(!p.errs.length, p.errs.join());
+  });
+}
 test('mini-menu-indirirken', async () => {
   const p = await open('coklu.html?tt');
   await p.setViewportSize({ width: 900, height: 620 });

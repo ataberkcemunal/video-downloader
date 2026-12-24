@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-24
+
 ### Fixed
 - The download button no longer appears on top of sticky page headers and dialogs that cover the video. It moves below a header and hides when no room is left.
 
@@ -52,7 +54,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.2
 [1.4.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.1
 [1.4.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.0
 [1.3.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.3.0

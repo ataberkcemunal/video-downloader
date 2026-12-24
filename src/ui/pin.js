@@ -1,17 +1,70 @@
 import { quickDownload } from '../actions.js';
-import { L } from '../core/env.js';
+import { L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
 import { items, resolveItem } from '../items.js';
 import { scanDom } from '../scan.js';
-import { h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
+import { coverBottom, frameZoom, h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
 
 /**
  * Videonun üstündeki düğme ve konumu. `ui` nesnesine katılır; `this` odur.
  * @type {Record<string, any>}
  */
 export const pin = {
+  /**
+   * Düğme sayfanın kökünde durduğundan, fare videodan düğmeye geçince sayfa videodan çıkıldığını sanır;
+   * YouTube gibi üzerine gelince oynatan siteler önizlemeyi kapatır ve düğme tıklanamadan kaybolur.
+   * Çıkış olayları fare düğmedeyken bekletilir, düğmeden ayrılınca sayfaya iletilir.
+   */
+  keepHover() {
+    let held = [];
+    const release = (to) => {
+      const list = held;
+      held = [];
+      for (const [t, e] of list)
+        if (!to || !t.contains(to))
+          t.dispatchEvent(
+            new e.constructor(e.type, {
+              bubbles: e.bubbles,
+              cancelable: e.cancelable,
+              composed: e.composed,
+              view: W,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              screenX: e.screenX,
+              screenY: e.screenY,
+              relatedTarget: to,
+              pointerId: e.pointerId,
+              pointerType: e.pointerType,
+              isPrimary: e.isPrimary,
+            }),
+          );
+    };
+    for (const n of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave'])
+      W.addEventListener(
+        n,
+        (e) => {
+          if (!this.ready || !e.isTrusted) return;
+          if (e.target === this.host) {
+            if (!e.relatedTarget) release(null);
+            return;
+          } // fare pencereden çıktı
+          if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
+          held.push([e.target, e]);
+          e.stopImmediatePropagation();
+        },
+        true,
+      );
+    for (const n of ['pointerover', 'mouseover'])
+      W.addEventListener(
+        n,
+        (e) => {
+          if (held.length && e.isTrusted && e.target !== this.host) release(e.target);
+        },
+        true,
+      );
+  },
   hover(e) {
     clearTimeout(this.ovTimer);
     if (this.host && e.target === this.host) return; // düğme veya menü üstünde: açık kalsın
@@ -22,7 +75,15 @@ export const pin = {
     const hit = media().filter((x) => {
       if (x.localName !== 'video') return false;
       const r = x.getBoundingClientRect();
-      return r.width > 140 && r.height > 78 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      return (
+        r.width > 140 &&
+        r.height > 78 &&
+        e.clientX >= r.left &&
+        e.clientX <= r.right &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom &&
+        coverBottom(x, e.clientX, e.clientY, this.host) === null
+      );
     });
     const v = hit.find((x) => !x.paused) || hit[0] || null; // üst üste videolarda oynayan önceliklidir
     if (v && v !== this.hoverEl) {
@@ -101,17 +162,34 @@ export const pin = {
           b.remove();
           this.pins.delete(v);
         }
+      const zoom = frameZoom();
+      this.wrap.style.setProperty('--k', String(Math.max(1, Math.min(zoom, innerWidth / 350, innerHeight / 450))));
       for (const v of want) {
         let b = this.pins.get(v);
         if (!b) this.pins.set(v, (b = this.makePin(v)));
         this.paintGo(b, v, 'pin');
         const r = visibleRect(v);
+        const k = Math.max(1, Math.min(zoom, r.w / 82, r.h / 56)); // videoya sığacak kadar
+        b.style.transform = k === 1 ? '' : `scale(${k})`;
+        // Başlık çubuğu veya pencere altında kalan kısma düğme koyma: altına in, yer yoksa gizlen.
+        for (let i = 0; i < 4 && r.w >= 60 && r.h >= 40; i++) {
+          const c = coverBottom(v, r.left + r.w / 2, r.top + 28 * k, this.host);
+          if (c === null) break;
+          const d = Math.max(1, c - r.top);
+          r.top += d;
+          r.h -= d;
+          if (i === 3) r.h = 0;
+        }
         b.hidden = !!document.fullscreenElement || r.w < 60 || r.h < 40;
         if (b.hidden) continue;
         const open = this.menuFor === v;
         b.menu.hidden = !open;
         b.more.setAttribute('aria-expanded', String(open));
-        placeAt(b, r.right - b.offsetWidth - 10, r.top + 10);
+        b.classList.toggle('open', open);
+        // Üst-orta: köşelerde oynatıcıların kendi düğmeleri (ses, altyazı, kapat) bulunur.
+        const mid = r.left + r.w / 2,
+          x = mid - (b.offsetWidth * k) / 2;
+        placeAt(b, x, r.top + 10 * k);
         if (open) {
           // Konum her karede, içerik ise saniyede dört kez ya da değişince tazelenir.
           const now = Date.now();
@@ -119,10 +197,13 @@ export const pin = {
             this.menuAt = now;
             this.paintMenu(b.menu, v);
           }
-          const below = innerHeight - r.top - 62,
-            up = below < 170 && r.top > below;
+          const below = (innerHeight - r.top) / k - b.offsetHeight - 26,
+            above = r.top / k,
+            up = below < 170 && above > below;
           b.menu.className = `menu glass${up ? ' up' : ''}`;
-          b.menu.style.maxHeight = `${Math.min(320, up ? r.top : below)}px`;
+          b.menu.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
+          const w = b.menu.offsetWidth * k; // düğmenin altında ortalı, ekranın dışına taşmadan
+          b.menu.style.left = `${(Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x) / k}px`;
         }
       }
       this.mark.hidden = !this.markEl?.isConnected;
@@ -143,7 +224,7 @@ export const pin = {
     if (b._st !== st) {
       b._st = st;
       const [cls, ic, tip] = {
-        idle: ['', 'down', L('Videoyu indir', 'Download video')],
+        idle: ['idle', 'down', L('Videoyu indir', 'Download video')],
         wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
         run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
         live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],

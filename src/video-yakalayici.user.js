@@ -2862,7 +2862,29 @@
       R = Math.min(R, c.right);
       B = Math.min(B, c.bottom);
     }
-    return { w: R - l, h: B - t, right: R, top: t };
+    return { w: R - l, h: B - t, left: l, top: t };
+  }
+  const parentOf = (n) => n.parentElement || n.getRootNode().host;
+  /** Noktada videoyu örten sabit/yapışkan sayfa öğesinin (başlık çubuğu, açılır pencere) alt kenarı; örten yoksa null. Oynatıcının kendi katmanları sayılmaz. */
+  function coverBottom(v, x, y, own) {
+    const hit = document.elementsFromPoint(x, y).find((n) => n !== own);
+    if (!hit) return null;
+    const line = new Set();
+    for (let p = v; p; p = parentOf(p)) line.add(p);
+    for (let p = hit; p && !line.has(p); p = parentOf(p))
+      if (/fixed|sticky/.test(getComputedStyle(p).position))
+        return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
+    return null;
+  }
+  /** Küçültülmüş bir çerçevede (tasarım önizlemesi gibi) arayüzün ekranda normal boyda görünmesi için gereken büyütme. Farklı kökenden çerçevenin ölçeği okunamaz; orada 1 döner. */
+  function frameZoom() {
+    let s = 1;
+    try {
+      for (let w = W, f; (f = w.frameElement); w = w.parent) if (f.offsetWidth) s *= f.getBoundingClientRect().width / f.offsetWidth;
+    } catch {
+      /* farklı köken */
+    }
+    return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
   }
   const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => {
@@ -2882,8 +2904,10 @@ button{cursor:pointer;border:0;background:none;padding:0}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
 svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
-.pin{position:absolute;left:0;top:0;z-index:2147483646}
+.pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
+.pin .cap{transition:opacity .15s}
+.pin.idle:not(:hover,:focus-within,.open) .cap{opacity:.55}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
 .more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
@@ -2900,7 +2924,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}
 .menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .menu.up{top:auto;bottom:42px}
-.dock{position:fixed;right:14px;bottom:14px;z-index:2147483647}
+.dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
 .dock .cap{width:38px;justify-content:center;margin-left:auto}
 .dock .go{border-radius:11px}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
@@ -2932,7 +2956,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
 input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
-.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
+.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
 @media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
@@ -3684,6 +3708,59 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
    * @type {Record<string, any>}
    */
   const pin = {
+    /**
+     * Düğme sayfanın kökünde durduğundan, fare videodan düğmeye geçince sayfa videodan çıkıldığını sanır;
+     * YouTube gibi üzerine gelince oynatan siteler önizlemeyi kapatır ve düğme tıklanamadan kaybolur.
+     * Çıkış olayları fare düğmedeyken bekletilir, düğmeden ayrılınca sayfaya iletilir.
+     */
+    keepHover() {
+      let held = [];
+      const release = (to) => {
+        const list = held;
+        held = [];
+        for (const [t, e] of list)
+          if (!to || !t.contains(to))
+            t.dispatchEvent(
+              new e.constructor(e.type, {
+                bubbles: e.bubbles,
+                cancelable: e.cancelable,
+                composed: e.composed,
+                view: W,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                screenX: e.screenX,
+                screenY: e.screenY,
+                relatedTarget: to,
+                pointerId: e.pointerId,
+                pointerType: e.pointerType,
+                isPrimary: e.isPrimary,
+              }),
+            );
+      };
+      for (const n of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave'])
+        W.addEventListener(
+          n,
+          (e) => {
+            if (!this.ready || !e.isTrusted) return;
+            if (e.target === this.host) {
+              if (!e.relatedTarget) release(null);
+              return;
+            } // fare pencereden çıktı
+            if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
+            held.push([e.target, e]);
+            e.stopImmediatePropagation();
+          },
+          true,
+        );
+      for (const n of ['pointerover', 'mouseover'])
+        W.addEventListener(
+          n,
+          (e) => {
+            if (held.length && e.isTrusted && e.target !== this.host) release(e.target);
+          },
+          true,
+        );
+    },
     hover(e) {
       clearTimeout(this.ovTimer);
       if (this.host && e.target === this.host) return; // düğme veya menü üstünde: açık kalsın
@@ -3694,7 +3771,15 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const hit = media().filter((x) => {
         if (x.localName !== 'video') return false;
         const r = x.getBoundingClientRect();
-        return r.width > 140 && r.height > 78 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        return (
+          r.width > 140 &&
+          r.height > 78 &&
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom &&
+          coverBottom(x, e.clientX, e.clientY, this.host) === null
+        );
       });
       const v = hit.find((x) => !x.paused) || hit[0] || null; // üst üste videolarda oynayan önceliklidir
       if (v && v !== this.hoverEl) {
@@ -3773,17 +3858,34 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
             b.remove();
             this.pins.delete(v);
           }
+        const zoom = frameZoom();
+        this.wrap.style.setProperty('--k', String(Math.max(1, Math.min(zoom, innerWidth / 350, innerHeight / 450))));
         for (const v of want) {
           let b = this.pins.get(v);
           if (!b) this.pins.set(v, (b = this.makePin(v)));
           this.paintGo(b, v, 'pin');
           const r = visibleRect(v);
+          const k = Math.max(1, Math.min(zoom, r.w / 82, r.h / 56)); // videoya sığacak kadar
+          b.style.transform = k === 1 ? '' : `scale(${k})`;
+          // Başlık çubuğu veya pencere altında kalan kısma düğme koyma: altına in, yer yoksa gizlen.
+          for (let i = 0; i < 4 && r.w >= 60 && r.h >= 40; i++) {
+            const c = coverBottom(v, r.left + r.w / 2, r.top + 28 * k, this.host);
+            if (c === null) break;
+            const d = Math.max(1, c - r.top);
+            r.top += d;
+            r.h -= d;
+            if (i === 3) r.h = 0;
+          }
           b.hidden = !!document.fullscreenElement || r.w < 60 || r.h < 40;
           if (b.hidden) continue;
           const open = this.menuFor === v;
           b.menu.hidden = !open;
           b.more.setAttribute('aria-expanded', String(open));
-          placeAt(b, r.right - b.offsetWidth - 10, r.top + 10);
+          b.classList.toggle('open', open);
+          // Üst-orta: köşelerde oynatıcıların kendi düğmeleri (ses, altyazı, kapat) bulunur.
+          const mid = r.left + r.w / 2,
+            x = mid - (b.offsetWidth * k) / 2;
+          placeAt(b, x, r.top + 10 * k);
           if (open) {
             // Konum her karede, içerik ise saniyede dört kez ya da değişince tazelenir.
             const now = Date.now();
@@ -3791,10 +3893,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
               this.menuAt = now;
               this.paintMenu(b.menu, v);
             }
-            const below = innerHeight - r.top - 62,
-              up = below < 170 && r.top > below;
+            const below = (innerHeight - r.top) / k - b.offsetHeight - 26,
+              above = r.top / k,
+              up = below < 170 && above > below;
             b.menu.className = `menu glass${up ? ' up' : ''}`;
-            b.menu.style.maxHeight = `${Math.min(320, up ? r.top : below)}px`;
+            b.menu.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
+            const w = b.menu.offsetWidth * k; // düğmenin altında ortalı, ekranın dışına taşmadan
+            b.menu.style.left = `${(Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x) / k}px`;
           }
         }
         this.mark.hidden = !this.markEl?.isConnected;
@@ -3815,7 +3920,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (b._st !== st) {
         b._st = st;
         const [cls, ic, tip] = {
-          idle: ['', 'down', L('Videoyu indir', 'Download video')],
+          idle: ['idle', 'down', L('Videoyu indir', 'Download video')],
           wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
           run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
           live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
@@ -4115,6 +4220,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.toasts = h('div', { className: 'toasts', role: 'status' });
       this.wrap = h('div', { className: 'r' }, this.mark, this.dock, this.toasts);
       root.append(this.wrap);
+      this.root = root;
       // Sayfanın kısayolları menüde yazarken tetiklenmesin.
       for (const ev of ['keydown', 'keyup', 'keypress'])
         root.addEventListener(ev, (e) => {
@@ -4273,6 +4379,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     });
     setInterval(() => releaseMemory(media()), 15000);
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    ui.keepHover();
     let moved = 0;
     // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
     document.addEventListener(

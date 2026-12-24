@@ -122,6 +122,17 @@ PAGES['sahte.html'] = '<!doctype html><meta charset=utf-8><title>Deneme</title><
 PAGES['bos.html'] = '<!doctype html><meta charset=utf-8><title>Boş</title><p>Video yok</p>';
 PAGES['tembel.html'] =
   `<!doctype html><meta charset=utf-8><title>Tembel</title><script>fetch('/ts/master.m3u8?tembel').then(r=>r.text())</script>`;
+// YouTube ana sayfası gibi: video yalnızca fare üstündeyken görünür, çıkınca kapanır.
+PAGES['onizleme.html'] =
+  `<!doctype html><meta charset=utf-8><title>Önizleme</title><canvas id=c width=640 height=360 hidden></canvas><div id=kart style="position:relative;width:640px;height:360px;margin:40px;background:#888"><div id=on style="position:absolute;inset:0;display:none"><video id=v1 muted autoplay width=640 height=360></video></div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25);window.cikis=0;kart.addEventListener("mouseenter",()=>{on.style.display="block"});on.addEventListener("mouseleave",()=>{cikis++;on.style.display="none"})</script>`;
+// X gibi: üstte yapışkan başlık, videonun üstünde oynatıcı katmanı ve sayfayı kaplayan pencere.
+PAGES['ortulu.html'] =
+  `<!doctype html><meta charset=utf-8><title>Örtülü</title><body style="margin:0"><canvas id=c width=640 height=360 hidden></canvas><div id=bas style="position:sticky;top:0;height:60px;z-index:5;background:#fffc"><b>Sekme</b></div><div style="position:relative;width:640px;height:360px;margin:100px 40px 2000px"><video id=v1 muted autoplay width=640 height=360></video><div style="position:absolute;inset:0"></div></div><div id=pencere style="position:fixed;inset:0;z-index:9;display:none;background:#0006"><div style="margin:50px auto;width:400px;height:300px;background:#fff">Paylaş</div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25)</script>`;
+// Tasarım önizlemesi gibi: 1080×1920 sayfa, 0,41 ölçekli çerçevede.
+PAGES['kiosk.html'] =
+  '<!doctype html><meta charset=utf-8><title>Kiosk</title><body style="margin:0"><canvas id=c width=640 height=360 hidden></canvas><video id=v1 muted autoplay style="display:block;margin-top:150px;width:1080px;height:900px;object-fit:cover"></video><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25)</script>';
+PAGES['olcek.html'] =
+  `<!doctype html><meta charset=utf-8><title>Tasarım</title><body style="margin:0"><iframe src="/kiosk.html" style="border:0;width:1080px;height:1920px;transform:scale(.41);transform-origin:0 0;position:absolute;left:100px;top:20px"></iframe>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 
@@ -407,7 +418,7 @@ const pinBox = (p, id) =>
     if (!b || b.hidden) return null;
     const r = b.getBoundingClientRect(),
       q = v.getBoundingClientRect();
-    return { x: r.left, y: r.top, right: q.right - r.right, top: r.top - q.top, text: b.textContent };
+    return { x: r.left, y: r.top, mid: r.left + r.width / 2 - q.left - q.width / 2, top: r.top - q.top, text: b.textContent };
   }, id);
 const hoverPin = async (p, id) => {
   await p.evaluate((i) => document.getElementById(i).scrollIntoView({ block: 'center' }), id);
@@ -422,11 +433,11 @@ test('dugme-kaydirmada-sabit', async () => {
   const p = await open('akis.html');
   await p.setViewportSize({ width: 900, height: 700 });
   const a = await hoverPin(p, 'v1');
-  assert(a && a.right === 10 && a.top === 10 && a.text === '', JSON.stringify(a));
+  assert(a && Math.abs(a.mid) < 1 && a.top === 10 && a.text === '', JSON.stringify(a));
   await p.evaluate(() => scrollBy(0, 90));
   await p.waitForTimeout(100);
   const b = await pinBox(p, 'v1');
-  assert(b.right === 10 && b.top === 10 && Math.abs(a.y - b.y - 90) < 1, JSON.stringify([a, b]));
+  assert(Math.abs(b.mid) < 1 && b.top === 10 && Math.abs(a.y - b.y - 90) < 1, JSON.stringify([a, b]));
   await hoverPin(p, 'v4');
   await p.evaluate(() => {
     kutu.scrollTop = 120;
@@ -738,6 +749,97 @@ test('duraklat-devam-iptal', async (id) => {
     return __vy.tasks[0].status;
   });
   assert(s === 'cancel', s);
+});
+
+test('dugme-onizlemede-tiklanir', async () => {
+  const p = await open('onizleme.html');
+  await p.mouse.move(200, 200);
+  await p.mouse.move(210, 210);
+  await p.waitForTimeout(400);
+  const b = await pinBox(p, 'v1');
+  assert(b, 'düğme çıkmadı');
+  await p.mouse.move(b.x + 48, b.y + 18);
+  await p.waitForTimeout(400);
+  assert(await p.evaluate(() => cikis === 0 && on.style.display === 'block'), 'önizleme kapandı');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  assert(await p.evaluate(() => __vy.ui.menuFor === v1), 'menü açılmadı');
+  await p.waitForTimeout(100);
+  const m = await p.evaluate(() => {
+    const r = __vy.ui.pins.get(v1).menu.getBoundingClientRect(),
+      q = v1.getBoundingClientRect();
+    return r.left + r.width / 2 - q.left - q.width / 2;
+  });
+  assert(Math.abs(m) < 1, `menü ortada değil: ${m}`);
+  await p.mouse.move(210, 210);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => cikis === 0), 'videoya dönünce çıkış iletildi');
+  await p.mouse.move(b.x + 48, b.y + 18);
+  await p.mouse.move(800, 600);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => cikis === 1 && on.style.display === 'none'), 'uzaklaşınca önizleme kapanmadı');
+});
+test('dugme-ortulunce', async () => {
+  const p = await open('ortulu.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  const at = async (y) => {
+    await p.evaluate((n) => scrollTo(0, n), y);
+    await p.mouse.move(200, 75);
+    await p.waitForTimeout(150);
+    await p.mouse.move(210, 80);
+    await p.waitForTimeout(300);
+    return pinBox(p, 'v1');
+  };
+  await p.mouse.move(200, 300);
+  await p.mouse.move(210, 310);
+  await p.waitForTimeout(300);
+  const a = await pinBox(p, 'v1');
+  assert(a?.top === 10, `açıkta: ${JSON.stringify(a)}`);
+  const b = await at(250);
+  assert(b && Math.abs(b.y - 70) < 1, `başlığın altına inmedi: ${JSON.stringify(b)}`);
+  const c = await at(430);
+  assert(c === null, `yer yokken göründü: ${JSON.stringify(c)}`);
+  assert(await at(250), 'geri gelmedi');
+  await p.evaluate(() => {
+    pencere.style.display = 'block';
+  });
+  await p.waitForTimeout(100);
+  assert((await pinBox(p, 'v1')) === null, 'pencerenin üstünde kaldı');
+  await p.waitForTimeout(150);
+  await p.mouse.move(300, 200);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => __vy.ui.hoverEl === null), 'pencere altındaki video seçildi');
+});
+test('dugme-kucuk-cerceve', async () => {
+  const p = await open('olcek.html'),
+    k = 0.41;
+  await p.setViewportSize({ width: 900, height: 850 });
+  const f = p.frames().find((x) => /kiosk/.test(x.url()));
+  await f.waitForFunction(() => window.__vy);
+  for (const [x, y] of [
+    [200, 200],
+    [260, 240],
+    [320, 300],
+  ]) {
+    await p.mouse.move(x, y);
+    await p.waitForTimeout(150);
+  }
+  await p.waitForTimeout(200);
+  const box = (sel) =>
+    f.evaluate((s) => {
+      const b = __vy.ui.pins.get(v1);
+      if (!b || b.hidden) return null;
+      const r = (s ? b.querySelector(s) : b).getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    }, sel);
+  const b = await box();
+  assert(b && Math.abs(b.h * k - 36) < 3 && Math.abs(b.x + b.w / 2 - 540) < 2, `düğme: ${JSON.stringify(b)}`);
+  const m = await box('.more');
+  await p.mouse.click(100 + (m.x + m.w / 2) * k, 20 + (m.y + m.h / 2) * k);
+  await p.waitForTimeout(200);
+  const g = await box('.menu');
+  assert(Math.abs(g.w * k - 212) < 12 && Math.abs(g.x + g.w / 2 - 540) < 2 && g.y > b.y + b.h, `menü: ${JSON.stringify(g)}`);
+  await p.screenshot({ path: path.join(out, 'kiosk.png') });
+  return `${Math.round(b.h * k)}px`;
 });
 
 // ── Güvenlik, bellek, dayanıklılık ve erişilebilirlik ──

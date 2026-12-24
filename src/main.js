@@ -66,6 +66,7 @@ function start() {
   });
   setInterval(() => releaseMemory(media()), 15000);
   new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  ui.keepHover();
   let moved = 0;
   // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
   document.addEventListener(

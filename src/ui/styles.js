@@ -7,8 +7,10 @@ button{cursor:pointer;border:0;background:none;padding:0}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
 svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
-.pin{position:absolute;left:0;top:0;z-index:2147483646}
+.pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
+.pin .cap{transition:opacity .15s}
+.pin.idle:not(:hover,:focus-within,.open) .cap{opacity:.55}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
 .more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
@@ -25,7 +27,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}
 .menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .menu.up{top:auto;bottom:42px}
-.dock{position:fixed;right:14px;bottom:14px;z-index:2147483647}
+.dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
 .dock .cap{width:38px;justify-content:center;margin-left:auto}
 .dock .go{border-radius:11px}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
@@ -57,7 +59,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
 input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
-.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
+.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
 @media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}

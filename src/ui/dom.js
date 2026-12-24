@@ -1,3 +1,5 @@
+import { W } from '../core/env.js';
+
 // innerHTML kullanılmaz: Trusted Types uygulayan sitelerde (ör. YouTube) hata verir.
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -69,7 +71,29 @@ export function visibleRect(v) {
     R = Math.min(R, c.right);
     B = Math.min(B, c.bottom);
   }
-  return { w: R - l, h: B - t, right: R, top: t };
+  return { w: R - l, h: B - t, left: l, top: t };
+}
+const parentOf = (n) => n.parentElement || n.getRootNode().host;
+/** Noktada videoyu örten sabit/yapışkan sayfa öğesinin (başlık çubuğu, açılır pencere) alt kenarı; örten yoksa null. Oynatıcının kendi katmanları sayılmaz. */
+export function coverBottom(v, x, y, own) {
+  const hit = document.elementsFromPoint(x, y).find((n) => n !== own);
+  if (!hit) return null;
+  const line = new Set();
+  for (let p = v; p; p = parentOf(p)) line.add(p);
+  for (let p = hit; p && !line.has(p); p = parentOf(p))
+    if (/fixed|sticky/.test(getComputedStyle(p).position))
+      return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
+  return null;
+}
+/** Küçültülmüş bir çerçevede (tasarım önizlemesi gibi) arayüzün ekranda normal boyda görünmesi için gereken büyütme. Farklı kökenden çerçevenin ölçeği okunamaz; orada 1 döner. */
+export function frameZoom() {
+  let s = 1;
+  try {
+    for (let w = W, f; (f = w.frameElement); w = w.parent) if (f.offsetWidth) s *= f.getBoundingClientRect().width / f.offsetWidth;
+  } catch {
+    /* farklı köken */
+  }
+  return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
 }
 export const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 export const fileOf = (u) => {

@@ -73,6 +73,7 @@ export const ui = {
     this.toasts = h('div', { className: 'toasts', role: 'status' });
     this.wrap = h('div', { className: 'r' }, this.mark, this.dock, this.toasts);
     root.append(this.wrap);
+    this.root = root;
     // Sayfanın kısayolları menüde yazarken tetiklenmesin.
     for (const ev of ['keydown', 'keyup', 'keypress'])
       root.addEventListener(ev, (e) => {

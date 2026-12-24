@@ -1754,6 +1754,16 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
     return { w: R - l, h: B - t, left: l, top: t };
   }
+  const parentOf = (n) => n.parentElement || n.getRootNode().host;
+  /** Noktada videoyu örten sabit/yapışkan sayfa öğesinin (başlık çubuğu, açılır pencere) alt kenarı; örten yoksa null. Oynatıcının kendi katmanları sayılmaz. */
+  function coverBottom(v, x, y, own) {
+    const hit = document.elementsFromPoint(x, y).find((n) => n !== own);
+    if (!hit) return null;
+    const line = new Set();
+    for (let p = v; p; p = parentOf(p)) line.add(p);
+    for (let p = hit; p && !line.has(p); p = parentOf(p)) if (/fixed|sticky/.test(getComputedStyle(p).position)) return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
+    return null;
+  }
   const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname; } catch { return u; } };
 
@@ -2013,7 +2023,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       clearTimeout(this.ovTimer);
       if (e.target === this.host) return; // düğme veya menü üstünde: açık kalsın
       this.ovTimer = setTimeout(() => { this.hoverEl = null; this.track(); }, 3000);
-      const hit = media().filter((x) => { if (x.localName !== 'video') return false; const r = x.getBoundingClientRect(); return r.width > 140 && r.height > 78 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+      const hit = media().filter((x) => { if (x.localName !== 'video') return false; const r = x.getBoundingClientRect(); return r.width > 140 && r.height > 78 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && coverBottom(x, e.clientX, e.clientY, this.host) === null; });
       this.hoverEl = hit.find((x) => !x.paused) || hit[0] || null; // üst üste videolarda oynayan önceliklidir
       this.track();
     },
@@ -2050,6 +2060,14 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           if (!b) this.pins.set(v, (b = this.makePin(v)));
           this.paintGo(b, v, 'pin');
           const r = visibleRect(v);
+          // Başlık çubuğu veya pencere altında kalan kısma düğme koyma: altına in, yer yoksa gizlen.
+          for (let i = 0; i < 4 && r.w >= 60 && r.h >= 40; i++) {
+            const c = coverBottom(v, r.left + r.w / 2, r.top + 28, this.host);
+            if (c === null) break;
+            const d = Math.max(1, c - r.top);
+            r.top += d; r.h -= d;
+            if (i === 3) r.h = 0;
+          }
           b.hidden = !!document.fullscreenElement || r.w < 60 || r.h < 40;
           if (b.hidden) continue;
           const open = this.menuFor === v;

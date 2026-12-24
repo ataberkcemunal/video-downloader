@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- The download button no longer appears on top of sticky page headers and dialogs that cover the video. It moves below a header and hides when no room is left.
+
 ## [1.4.1] - 2026-12-24
 
 ### Changed

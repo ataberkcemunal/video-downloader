@@ -73,6 +73,8 @@ PAGES['coklu.html'] = `<!doctype html><meta charset=utf-8><title>Çoklu</title><
 PAGES['akis.html'] = `<!doctype html><meta charset=utf-8><title>Akış</title><script src="/mod/hls.js/dist/hls.min.js"></script><div style="height:300px"></div>${hlsVid('v1', '/ts/v.m3u8')}${hlsVid('v2', '/ts/l.m3u8')}${hlsVid('v3', '/disc/v.m3u8')}<div id=kutu style="height:300px;overflow:auto"><video id=v4 src="/direct.mp4" width=640 height=360></video><div style="height:900px"></div></div><div style="height:1500px"></div>`;
 // YouTube ana sayfası gibi: video yalnızca fare üstündeyken görünür, çıkınca kapanır.
 PAGES['onizleme.html'] = `<!doctype html><meta charset=utf-8><title>Önizleme</title><canvas id=c width=640 height=360 hidden></canvas><div id=kart style="position:relative;width:640px;height:360px;margin:40px;background:#888"><div id=on style="position:absolute;inset:0;display:none"><video id=v1 muted autoplay width=640 height=360></video></div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25);window.cikis=0;kart.addEventListener("mouseenter",()=>{on.style.display="block"});on.addEventListener("mouseleave",()=>{cikis++;on.style.display="none"})</script>`;
+// X gibi: üstte yapışkan başlık, videonun üstünde oynatıcı katmanı ve sayfayı kaplayan pencere.
+PAGES['ortulu.html'] = `<!doctype html><meta charset=utf-8><title>Örtülü</title><body style="margin:0"><canvas id=c width=640 height=360 hidden></canvas><div id=bas style="position:sticky;top:0;height:60px;z-index:5;background:#fffc"><b>Sekme</b></div><div style="position:relative;width:640px;height:360px;margin:100px 40px 2000px"><video id=v1 muted autoplay width=640 height=360></video><div style="position:absolute;inset:0"></div></div><div id=pencere style="position:fixed;inset:0;z-index:9;display:none;background:#0006"><div style="margin:50px auto;width:400px;height:300px;background:#fff">Paylaş</div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25)</script>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 
@@ -279,6 +281,28 @@ test('dugme-onizlemede-tiklanir', async () => {
   await p.mouse.move(800, 600);
   await p.waitForTimeout(200);
   assert(await p.evaluate(() => cikis === 1 && on.style.display === 'none'), 'uzaklaşınca önizleme kapanmadı');
+});
+test('dugme-ortulunce', async () => {
+  const p = await open('ortulu.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  const at = async (y) => { await p.evaluate((n) => scrollTo(0, n), y); await p.mouse.move(200, 75); await p.waitForTimeout(150); await p.mouse.move(210, 80); await p.waitForTimeout(300); return pinBox(p, 'v1'); };
+  await p.mouse.move(200, 300);
+  await p.mouse.move(210, 310);
+  await p.waitForTimeout(300);
+  const a = await pinBox(p, 'v1');
+  assert(a?.top === 10, `açıkta: ${JSON.stringify(a)}`);
+  const b = await at(250);
+  assert(b && Math.abs(b.y - 70) < 1, `başlığın altına inmedi: ${JSON.stringify(b)}`);
+  const c = await at(430);
+  assert(c === null, `yer yokken göründü: ${JSON.stringify(c)}`);
+  assert(await at(250), 'geri gelmedi');
+  await p.evaluate(() => { pencere.style.display = 'block'; });
+  await p.waitForTimeout(100);
+  assert((await pinBox(p, 'v1')) === null, 'pencerenin üstünde kaldı');
+  await p.waitForTimeout(150);
+  await p.mouse.move(300, 200);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => __vy.ui.hoverEl === null), 'pencere altındaki video seçildi');
 });
 // v1 ve v2 aynı sürede: eşleşme belirsiz, oynatıcı akışından doğru video gelmeli. v3 süresiyle ayrılır, v4 doğrudan dosya.
 for (const [id, exp] of [['v1', {}], ['v2', { w: 320 }], ['v3', { dur: 16, frames: 400 }], ['v4', {}]]) {

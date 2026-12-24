@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- The download button and its menu keep their normal size inside scaled-down frames, such as design previews, where they were too small to click.
+
 ## [1.4.2] - 2026-12-24
 
 ### Fixed

@@ -75,6 +75,9 @@ PAGES['akis.html'] = `<!doctype html><meta charset=utf-8><title>Akış</title><s
 PAGES['onizleme.html'] = `<!doctype html><meta charset=utf-8><title>Önizleme</title><canvas id=c width=640 height=360 hidden></canvas><div id=kart style="position:relative;width:640px;height:360px;margin:40px;background:#888"><div id=on style="position:absolute;inset:0;display:none"><video id=v1 muted autoplay width=640 height=360></video></div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25);window.cikis=0;kart.addEventListener("mouseenter",()=>{on.style.display="block"});on.addEventListener("mouseleave",()=>{cikis++;on.style.display="none"})</script>`;
 // X gibi: üstte yapışkan başlık, videonun üstünde oynatıcı katmanı ve sayfayı kaplayan pencere.
 PAGES['ortulu.html'] = `<!doctype html><meta charset=utf-8><title>Örtülü</title><body style="margin:0"><canvas id=c width=640 height=360 hidden></canvas><div id=bas style="position:sticky;top:0;height:60px;z-index:5;background:#fffc"><b>Sekme</b></div><div style="position:relative;width:640px;height:360px;margin:100px 40px 2000px"><video id=v1 muted autoplay width=640 height=360></video><div style="position:absolute;inset:0"></div></div><div id=pencere style="position:fixed;inset:0;z-index:9;display:none;background:#0006"><div style="margin:50px auto;width:400px;height:300px;background:#fff">Paylaş</div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25)</script>`;
+// Tasarım önizlemesi gibi: 1080×1920 sayfa, 0,41 ölçekli çerçevede.
+PAGES['kiosk.html'] = '<!doctype html><meta charset=utf-8><title>Kiosk</title><body style="margin:0"><canvas id=c width=640 height=360 hidden></canvas><video id=v1 muted autoplay style="display:block;margin-top:150px;width:1080px;height:900px;object-fit:cover"></video><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25)</script>';
+PAGES['olcek.html'] = `<!doctype html><meta charset=utf-8><title>Tasarım</title><body style="margin:0"><iframe src="/kiosk.html" style="border:0;width:1080px;height:1920px;transform:scale(.41);transform-origin:0 0;position:absolute;left:100px;top:20px"></iframe>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 
@@ -303,6 +306,24 @@ test('dugme-ortulunce', async () => {
   await p.mouse.move(300, 200);
   await p.waitForTimeout(200);
   assert(await p.evaluate(() => __vy.ui.hoverEl === null), 'pencere altındaki video seçildi');
+});
+test('dugme-kucuk-cerceve', async () => {
+  const p = await open('olcek.html'), k = 0.41;
+  await p.setViewportSize({ width: 900, height: 850 });
+  const f = p.frames().find((x) => /kiosk/.test(x.url()));
+  await f.waitForFunction(() => window.__vy?.ui.ready);
+  for (const [x, y] of [[200, 200], [260, 240], [320, 300]]) { await p.mouse.move(x, y); await p.waitForTimeout(150); }
+  await p.waitForTimeout(200);
+  const box = (sel) => f.evaluate((s) => { const b = __vy.ui.pins.get(v1); if (!b || b.hidden) return null; const r = (s ? b.querySelector(s) : b).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, sel);
+  const b = await box();
+  assert(b && Math.abs(b.h * k - 36) < 3 && Math.abs(b.x + b.w / 2 - 540) < 2, `düğme: ${JSON.stringify(b)}`);
+  const m = await box('.more');
+  await p.mouse.click(100 + (m.x + m.w / 2) * k, 20 + (m.y + m.h / 2) * k);
+  await p.waitForTimeout(200);
+  const g = await box('.menu');
+  assert(Math.abs(g.w * k - 212) < 12 && Math.abs(g.x + g.w / 2 - 540) < 2 && g.y > b.y + b.h, `menü: ${JSON.stringify(g)}`);
+  await p.screenshot({ path: path.join(out, 'kiosk.png') });
+  return `${Math.round(b.h * k)}px`;
 });
 // v1 ve v2 aynı sürede: eşleşme belirsiz, oynatıcı akışından doğru video gelmeli. v3 süresiyle ayrılır, v4 doğrudan dosya.
 for (const [id, exp] of [['v1', {}], ['v2', { w: 320 }], ['v3', { dur: 16, frames: 400 }], ['v4', {}]]) {

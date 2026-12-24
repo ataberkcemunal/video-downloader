@@ -1663,7 +1663,7 @@ button{cursor:pointer;border:0;background:none;padding:0}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
 svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
-.pin{position:absolute;left:0;top:0;z-index:2147483646}
+.pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
 .pin .cap{transition:opacity .15s}
 .pin.idle:not(:hover,:focus-within,.open) .cap{opacity:.55}
@@ -1683,7 +1683,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}
 .menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .menu.up{top:auto;bottom:42px}
-.dock{position:fixed;right:14px;bottom:14px;z-index:2147483647}
+.dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
 .dock .cap{width:38px;justify-content:center;margin-left:auto}
 .dock .go{border-radius:11px}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
@@ -1715,7 +1715,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
 input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
 [hidden]{display:none!important}`;
   // innerHTML kullanılmaz: Trusted Types uygulayan sitelerde (ör. YouTube) hata verir.
   function h(tag, props, ...kids) {
@@ -1763,6 +1763,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     for (let p = v; p; p = parentOf(p)) line.add(p);
     for (let p = hit; p && !line.has(p); p = parentOf(p)) if (/fixed|sticky/.test(getComputedStyle(p).position)) return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
     return null;
+  }
+  /** Küçültülmüş bir çerçevede (tasarım önizlemesi gibi) arayüzün ekranda normal boyda görünmesi için gereken büyütme. Farklı kökenden çerçevenin ölçeği okunamaz; orada 1 döner. */
+  function frameZoom() {
+    let s = 1;
+    try { for (let w = W, f; (f = w.frameElement); w = w.parent) if (f.offsetWidth) s *= f.getBoundingClientRect().width / f.offsetWidth; } catch { /* farklı köken */ }
+    return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
   }
   const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname; } catch { return u; } };
@@ -2055,14 +2061,18 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         for (const v of want) if (!v.isConnected) want.delete(v);
         if (this.menuFor && !want.has(this.menuFor)) this.menuFor = null;
         for (const [v, b] of this.pins) if (!want.has(v)) { b.remove(); this.pins.delete(v); }
+        const zoom = frameZoom();
+        this.wrap.style.setProperty('--k', Math.max(1, Math.min(zoom, innerWidth / 350, innerHeight / 450)));
         for (const v of want) {
           let b = this.pins.get(v);
           if (!b) this.pins.set(v, (b = this.makePin(v)));
           this.paintGo(b, v, 'pin');
           const r = visibleRect(v);
+          const k = Math.max(1, Math.min(zoom, r.w / 82, r.h / 56)); // videoya sığacak kadar
+          b.style.transform = k === 1 ? '' : `scale(${k})`;
           // Başlık çubuğu veya pencere altında kalan kısma düğme koyma: altına in, yer yoksa gizlen.
           for (let i = 0; i < 4 && r.w >= 60 && r.h >= 40; i++) {
-            const c = coverBottom(v, r.left + r.w / 2, r.top + 28, this.host);
+            const c = coverBottom(v, r.left + r.w / 2, r.top + 28 * k, this.host);
             if (c === null) break;
             const d = Math.max(1, c - r.top);
             r.top += d; r.h -= d;
@@ -2075,15 +2085,15 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           b.more.ariaExpanded = String(open);
           b.classList.toggle('open', open);
           // Üst-orta: köşelerde oynatıcıların kendi düğmeleri (ses, altyazı, kapat) bulunur.
-          const mid = r.left + r.w / 2, x = mid - b.offsetWidth / 2;
-          placeAt(b, x, r.top + 10);
+          const mid = r.left + r.w / 2, x = mid - b.offsetWidth * k / 2;
+          placeAt(b, x, r.top + 10 * k);
           if (open) {
             this.paintMenu(b.menu, v);
-            const below = innerHeight - r.top - 62, up = below < 170 && r.top > below;
+            const below = innerHeight / k - r.top / k - 62, above = r.top / k, up = below < 170 && above > below;
             b.menu.className = `menu glass${up ? ' up' : ''}`;
-            b.menu.style.maxHeight = `${Math.min(320, up ? r.top : below)}px`;
-            const w = b.menu.offsetWidth; // düğmenin altında ortalı, ekranın dışına taşmadan
-            b.menu.style.left = `${Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x}px`;
+            b.menu.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
+            const w = b.menu.offsetWidth * k; // düğmenin altında ortalı, ekranın dışına taşmadan
+            b.menu.style.left = `${(Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x) / k}px`;
           }
         }
         this.mark.hidden = !this.markEl?.isConnected;

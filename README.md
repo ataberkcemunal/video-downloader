@@ -13,7 +13,7 @@ A Tampermonkey userscript that finds the videos on a page and downloads them wit
 2. [**Install the script**](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js) and confirm in the Tampermonkey tab.
 3. Reload any open video tabs.
 
-Tampermonkey keeps the script up to date. On the first download it may ask for access to another domain, because video files are usually served from a separate host.
+Tampermonkey keeps the script up to date. When a new version is out, the script also shows an **Update** button the next time you point at a video. To find out, it reads the version number from GitHub at most once every 15 minutes, without cookies or the address of the page. You can turn this off with **Notify me about updates** in the settings. On the first download it may ask for access to another domain, because video files are usually served from a separate host.
 
 The interface is in Turkish when the browser language is Turkish, and in English otherwise.
 

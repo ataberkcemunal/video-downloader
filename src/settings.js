@@ -1,4 +1,4 @@
-export const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, disabled: [] };
+export const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
 export const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
 
 export function clampSetting(k, value) {

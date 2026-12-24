@@ -61,6 +61,7 @@ input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;bac
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
 @media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
 @media print{.r{display:none}}

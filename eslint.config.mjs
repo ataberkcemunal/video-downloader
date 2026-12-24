@@ -2,9 +2,16 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 const gm = Object.fromEntries(
-  ['unsafeWindow', 'GM_xmlhttpRequest', 'GM_download', 'GM_getValue', 'GM_setValue', 'GM_registerMenuCommand', 'GM_setClipboard'].map(
-    (n) => [n, 'readonly'],
-  ),
+  [
+    'unsafeWindow',
+    'GM_xmlhttpRequest',
+    'GM_download',
+    'GM_info',
+    'GM_getValue',
+    'GM_setValue',
+    'GM_registerMenuCommand',
+    'GM_setClipboard',
+  ].map((n) => [n, 'readonly']),
 );
 
 export default [
@@ -36,6 +43,7 @@ export default [
         GM_setValue: 'readonly',
         kutu: 'readonly',
         v1: 'readonly',
+        __store: 'readonly',
         on: 'readonly',
         cikis: 'readonly',
         pencere: 'readonly',

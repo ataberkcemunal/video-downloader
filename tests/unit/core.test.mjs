@@ -5,6 +5,7 @@ import { readText, safeName } from '../../src/core/util.js';
 import { pool, Task, tasks } from '../../src/core/tasks.js';
 import { extOfMime } from '../../src/core/sinks.js';
 import { saveSetting, setDisabled, settings } from '../../src/settings.js';
+import { isNewer } from '../../src/update.js';
 
 test('cookies are shared only inside one registrable domain', () => {
   assert.equal(siteOf('cdn.video.example.com'), 'example.com');
@@ -54,10 +55,24 @@ test('readText stops an endless response at the limit', async () => {
   assert.ok(cancelled);
   assert.equal(await readText(new Response('çok kısa'), 10000), 'çok kısa');
 });
+test('versions are compared numerically', () => {
+  assert.ok(isNewer('1.10.0', '1.9.9'));
+  assert.ok(isNewer('2', '1.9'));
+  assert.ok(!isNewer('1.5.0', '1.5'));
+  assert.ok(!isNewer('1.4.3', '1.5.0'));
+  assert.ok(!isNewer('', '1.0'));
+});
 test('settings survive corrupt storage and writes from another tab', () => {
   GM_setValue('settings', { threads: 999, mseLimitMB: 'x', askWhere: 1, disabled: ['a.com'] });
   saveSetting({ askWhere: true });
-  assert.deepEqual(GM_getValue('settings'), { threads: 16, askWhere: true, mse: true, mseLimitMB: 1024, disabled: ['a.com'] });
+  assert.deepEqual(GM_getValue('settings'), {
+    threads: 16,
+    askWhere: true,
+    mse: true,
+    mseLimitMB: 1024,
+    notify: true,
+    disabled: ['a.com'],
+  });
   setDisabled('b.com', true);
   assert.deepEqual(settings.disabled, ['a.com', 'b.com']);
   setDisabled('a.com', false);

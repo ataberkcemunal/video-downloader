@@ -4,6 +4,7 @@ import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { itemOf, items } from '../items.js';
 import { settings } from '../settings.js';
 import { fileOf, h, icon, visibleRect } from './dom.js';
+import { newVersion } from '../update.js';
 
 /**
  * Sayfadaki videoların küçük resimli listesi. `ui` nesnesine katılır; `this` odur.
@@ -43,7 +44,9 @@ export const panel = {
       ? L(`${vids.length} video`, `${vids.length} ${vids.length === 1 ? 'video' : 'videos'}`)
       : L('Video Yakalayıcı', 'Video Downloader');
     const cards = vids.map((v) => this.card(v));
-    const nodes = [this.top, ...loose.map((t) => this.taskView(t)), ...cards];
+    this.updateEl ||= h('div', {});
+    this.fill(this.updateEl, `u${newVersion()}`, () => [this.updateRow()]);
+    const nodes = [this.top, this.updateEl, ...loose.map((t) => this.taskView(t)), ...cards];
     this.restEl ||= h('div', {});
     this.fill(this.restEl, rest.map(sig).join() + vids.length, () => [
       vids.length || rest.length

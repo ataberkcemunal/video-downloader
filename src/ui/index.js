@@ -10,6 +10,7 @@ import { menu } from './menu.js';
 import { panel } from './panel.js';
 import { pin } from './pin.js';
 import { rows } from './rows.js';
+import { installUpdate, markSeen, newVersion, shouldNotify } from '../update.js';
 
 // Arayüz: videonun üstündeki düğme (pin) ve menüsü, yalnızca indirme sürerken görünen
 // köşe düğmesi (dock) ve Tampermonkey menüsünden açılan küçük resimli panel.
@@ -89,6 +90,7 @@ export const ui = {
     );
     document.documentElement.append(this.host);
     this.ready = true;
+    this.offerUpdate();
     setInterval(() => {
       if (!this.host.isConnected) document.documentElement.append(this.host); // SPA'lar gövdeyi silebilir
       if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
@@ -108,6 +110,34 @@ export const ui = {
     this.closeMenus();
     this.render();
     back?.focus({ preventScroll: true });
+  },
+  /** Yeni sürüm haberi: her sürüm için bir kez, kendiliğinden kaybolmaz. */
+  offerUpdate() {
+    if (this.notice || !IS_TOP || !shouldNotify()) return;
+    const close = () => {
+      this.notice.remove();
+      this.notice = null;
+    };
+    const version = newVersion();
+    markSeen();
+    this.notice = h(
+      'div',
+      { className: 'toast notice glass' },
+      h('span', {}, L(`Yeni sürüm var: ${version}`, `New version: ${version}`)),
+      h(
+        'button',
+        {
+          className: 'primary',
+          onclick: () => {
+            close();
+            installUpdate();
+          },
+        },
+        L('Güncelle', 'Update'),
+      ),
+      h('button', { onclick: close }, L('Sonra', 'Later')),
+    );
+    this.toasts.append(this.notice);
   },
   toast(msg) {
     this.init();
@@ -172,6 +202,7 @@ export const ui = {
   render() {
     if (!this.ready) return;
     this.menuAt = 0;
+    this.offerUpdate();
     this.paintDock();
     this.track();
   },

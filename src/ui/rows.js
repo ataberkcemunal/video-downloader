@@ -4,6 +4,7 @@ import { tasks } from '../core/tasks.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { LIMITS, clampSetting, saveSetting, setDisabled, settings } from '../settings.js';
 import { h, shellQuote } from './dom.js';
+import { installUpdate, newVersion } from '../update.js';
 
 /**
  * Menü ve panelin ortak satırları: seçenekler, görevler, ayarlar. `ui` nesnesine katılır; `this` odur.
@@ -146,6 +147,11 @@ export const rows = {
         .join(' · ') || L('Hazırlanıyor…', 'Preparing…');
     return box;
   },
+  /** Yeni sürüm yayındaysa güncelleme satırı */
+  updateRow() {
+    const version = newVersion();
+    return version ? this.row(L('Güncelle', 'Update'), version, installUpdate) : null;
+  },
   settingsRows(back) {
     const num = (k, label, [min, max] = LIMITS[k]) =>
       h(
@@ -167,6 +173,8 @@ export const rows = {
       this.row(L('‹ Geri', '‹ Back'), '', back),
       num('threads', L('Paralel parça', 'Parallel segments')),
       num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)')),
+      this.check('notify', L('Yeni sürümü bildir', 'Notify me about updates')),
+      this.updateRow(),
       this.check(
         'mse',
         L('Oynatıcı akışını yakala', 'Capture player stream'),

@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Update notice with an **Update** button when a new version is published. It can be turned off in the settings.
 - **Try again** button on failed downloads.
 - The download button appears when a video is tapped on touch screens, with larger targets.
 - Keyboard focus and screen reader support in the panel and menus.

@@ -27,6 +27,7 @@ const MIME = {
 let flaky = 0,
   liveStart = 0;
 const hits = [];
+const yeni = [];
 function serve(req, res, cdn) {
   const u = new URL(req.url, 'http://x');
   if (cdn && !/localhost:8801/.test(req.headers.referer || '')) {
@@ -48,6 +49,11 @@ function serve(req, res, cdn) {
     for (let i = first; i < n; i++) t += `#EXTINF:4,\n/ts/s${i}.ts\n`;
     res.writeHead(200, { 'content-type': MIME.m3u8 });
     return res.end(t);
+  }
+  if (u.pathname === '/yeni.user.js') {
+    yeni.push({ range: req.headers.range, referer: req.headers.referer, cookie: req.headers.cookie });
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    return res.end('// ==UserScript==\n// @name x\n// @version      9.10.0\n// ==/UserScript==\n');
   }
   if (u.pathname === '/sahte.mp4') {
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -143,8 +149,8 @@ const src = fs
     '/*@@TEST@@*/',
     'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media,grabAll,releaseMemory,blobUrls,shadowRoots,extraMedia};',
   );
-const shim = `(()=>{const unsafeWindow=window;const GM_getValue=(k,d)=>k==='frameKey'?[...Array(32).keys()]:(window.__store?.[k]??d),GM_setValue=(k,v)=>{(window.__store??={})[k]=v},GM_registerMenuCommand=(t,f)=>{(window.__menu??=[]).push([t,f])},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
-const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,readyState:4};o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
+const shim = `(()=>{const unsafeWindow=window;const GM_info=window.__store?.info;const GM_getValue=(k,d)=>k==='frameKey'?[...Array(32).keys()]:(window.__store?.[k]??d),GM_setValue=(k,v)=>{(window.__store??={})[k]=v},GM_registerMenuCommand=(t,f)=>{(window.__menu??=[]).push([t,f])},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
+const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,responseText:new TextDecoder().decode(b),readyState:4};o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
 ${src}\n})();`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 
@@ -995,6 +1001,43 @@ test('klavye-ve-ekran-okuyucu', async () => {
   await p.keyboard.press('Escape');
   await p.waitForTimeout(200);
   assert(await p.evaluate(() => __vy.ui.dockMenu.hidden), 'Escape kapatmadı');
+});
+test('yeni-surum-bildirimi', async (id) => {
+  const info = { script: { version: '9.9.0', downloadURL: 'http://localhost:8801/yeni.user.js' } };
+  const p = await open('coklu.html', 'tr-TR', { info });
+  await p.waitForFunction(() => v1.readyState >= 2 && __store.update?.latest === '9.10.0');
+  assert(yeni.length === 1 && yeni[0].range === 'bytes=0-4095' && !yeni[0].referer, `istek: ${JSON.stringify(yeni)}`);
+  assert(await p.evaluate(() => !__vy.ui.ready), 'videoya gelmeden arayüz kuruldu');
+  await hoverPin(p, 'v1');
+  const n = await p.evaluate(() => {
+    const e = __vy.ui.notice,
+      r = e?.getBoundingClientRect();
+    return e && { t: e.textContent, x: r.x, w: r.width, W: innerWidth };
+  });
+  assert(n && /Yeni sürüm var: 9\.10\.0.*Güncelle.*Sonra/.test(n.t) && n.x >= 0 && n.x + n.w <= n.W, JSON.stringify(n));
+  await p.screenshot({ path: path.join(out, `${id}.png`) });
+  const tab = p.context().waitForEvent('page');
+  await p.evaluate(() => {
+    const r = __vy.ui.notice.querySelector('.primary').getBoundingClientRect();
+    window.__xy = [r.x + 5, r.y + 5];
+  });
+  await p.mouse.click(...(await p.evaluate(() => window.__xy)));
+  assert(
+    (await tab).url().endsWith('/yeni.user.js') || (await (await tab).waitForURL('**/yeni.user.js'), true),
+    'kurulum sayfası açılmadı',
+  );
+  assert(
+    await p.evaluate(() => {
+      __vy.ui.render();
+      return !__vy.ui.notice;
+    }),
+    'bildirim ikinci kez çıktı',
+  );
+  await p.evaluate(() => __vy.ui.openPanel());
+  assert(await p.evaluate(() => /Güncelle9\.10\.0/.test(__vy.ui.dockMenu.textContent)), 'panelde güncelleme satırı yok');
+  const q = await open('bos.html', 'tr-TR', { info, settings: { notify: false } });
+  await q.waitForTimeout(400);
+  assert(await q.evaluate(() => !__store.update), 'kapalıyken denetledi');
 });
 test('dokununca-dugme', async () => {
   const p = await open('coklu.html');

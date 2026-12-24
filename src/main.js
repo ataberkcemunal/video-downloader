@@ -10,6 +10,7 @@ import { addItem, items } from './items.js';
 import { scheduleScan } from './scan.js';
 import { setDisabled, settings } from './settings.js';
 import { ui } from './ui/index.js';
+import { checkUpdate } from './update.js';
 
 function registerMenu() {
   const off = settings.disabled.includes(HOST);
@@ -67,6 +68,8 @@ function start() {
   setInterval(() => releaseMemory(media()), 15000);
   new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   ui.keepHover();
+  checkUpdate();
+  document.addEventListener('visibilitychange', () => checkUpdate());
   let moved = 0;
   // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
   document.addEventListener(

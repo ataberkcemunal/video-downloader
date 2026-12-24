@@ -1405,7 +1405,7 @@
       (() => null)
     )();
 
-  const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, disabled: [] };
+  const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
   const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
 
   function clampSetting(k, value) {
@@ -1413,7 +1413,7 @@
     return Math.min(max, Math.max(min, Math.round(Number(value)) || DEFAULTS[k]));
   }
   /** Depodaki kayıt eski ya da bozuk olabilir; türü tutmayan alan varsayılana döner. */
-  function load() {
+  function load$1() {
     const raw = GM_getValue('settings', null) || {},
       out = { ...DEFAULTS };
     for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
@@ -1421,14 +1421,14 @@
     out.disabled = Array.isArray(out.disabled) ? out.disabled.filter((x) => typeof x === 'string') : [];
     return out;
   }
-  const settings = load();
+  const settings = load$1();
   /** Yalnızca değişen alanı yazar; başka sekmede yapılan ayar ezilmez. */
   function saveSetting(patch) {
-    GM_setValue('settings', { ...load(), ...patch });
+    GM_setValue('settings', { ...load$1(), ...patch });
     Object.assign(settings, patch);
   }
   const setDisabled = (host, off) => {
-    const list = load().disabled.filter((x) => x !== host);
+    const list = load$1().disabled.filter((x) => x !== host);
     saveSetting({ disabled: off ? [...list, host] : list });
   };
 
@@ -2958,6 +2958,7 @@ input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;bac
 select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
 @media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
 @media print{.r{display:none}}
@@ -3512,6 +3513,57 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     },
   };
 
+  /*
+   * Tampermonkey güncellemeyi kendi aralığıyla (varsayılanı uzun) denetler. Burada yalnızca yayındaki
+   * sürüm numarasına bakılır ve haber verilir; kurulumu yine Tampermonkey, kullanıcının onayıyla yapar.
+   */
+  const EVERY_MS = 15 * 60000;
+  const script = typeof GM_info === 'undefined' ? null : GM_info.script;
+  const open = W.open.bind(W); // sayfa sonradan değiştirebilir
+
+  /** a, b'den yeni mi? (1.10.0 > 1.9.0) */
+  function isNewer(a, b) {
+    const x = String(a).split('.').map(Number),
+      y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  }
+  const load = () => ({ at: 0, latest: '', seen: '', ...GM_getValue('update', {}) });
+  const save = (patch) => GM_setValue('update', { ...load(), ...patch });
+
+  /** Kurulu olandan yeni bir sürüm yayındaysa numarası, değilse boş metin */
+  function newVersion() {
+    const { latest } = load();
+    return settings.notify && script?.version && isNewer(latest, script.version) ? latest : '';
+  }
+  /** Haber her sürüm için bir kez gösterilir. */
+  const shouldNotify = () => newVersion() !== '' && load().seen !== newVersion();
+  const markSeen = () => save({ seen: newVersion() });
+  /** Kurulum adresini açar; Tampermonkey güncelleme sayfasını gösterir. */
+  const installUpdate = () => void open(script.downloadURL, '_blank', 'noopener');
+
+  function checkUpdate(now = Date.now()) {
+    const url = script?.downloadURL;
+    if (!IS_TOP || !settings.notify || !url || document.hidden) return;
+    const { at } = load();
+    if (now - at < EVERY_MS && at <= now) return;
+    save({ at: now }); // önce yaz: açık sekmeler aynı anda sormasın
+    GM_xmlhttpRequest({
+      method: 'GET',
+      url,
+      headers: { Range: 'bytes=0-4095' }, // başlık bölümü yeter
+      anonymous: true,
+      nocache: true,
+      timeout: 20000,
+      onload: (r) => {
+        const latest = r.status < 400 && /^\/\/ @version\s+(\d+(?:\.\d+)*)\s*$/m.exec(r.responseText || '')?.[1];
+        if (!latest) return;
+        save({ latest });
+        view.changed();
+      },
+    });
+  }
+
   /**
    * Sayfadaki videoların küçük resimli listesi. `ui` nesnesine katılır; `this` odur.
    * @type {Record<string, any>}
@@ -3550,7 +3602,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         ? L(`${vids.length} video`, `${vids.length} ${vids.length === 1 ? 'video' : 'videos'}`)
         : L('Video Yakalayıcı', 'Video Downloader');
       const cards = vids.map((v) => this.card(v));
-      const nodes = [this.top, ...loose.map((t) => this.taskView(t)), ...cards];
+      this.updateEl ||= h('div', {});
+      this.fill(this.updateEl, `u${newVersion()}`, () => [this.updateRow()]);
+      const nodes = [this.top, this.updateEl, ...loose.map((t) => this.taskView(t)), ...cards];
       this.restEl ||= h('div', {});
       this.fill(this.restEl, rest.map(sig).join() + vids.length, () => [
         vids.length || rest.length
@@ -4111,6 +4165,11 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           .join(' · ') || L('Hazırlanıyor…', 'Preparing…');
       return box;
     },
+    /** Yeni sürüm yayındaysa güncelleme satırı */
+    updateRow() {
+      const version = newVersion();
+      return version ? this.row(L('Güncelle', 'Update'), version, installUpdate) : null;
+    },
     settingsRows(back) {
       const num = (k, label, [min, max] = LIMITS[k]) =>
         h(
@@ -4132,6 +4191,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         this.row(L('‹ Geri', '‹ Back'), '', back),
         num('threads', L('Paralel parça', 'Parallel segments')),
         num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)')),
+        this.check('notify', L('Yeni sürümü bildir', 'Notify me about updates')),
+        this.updateRow(),
         this.check(
           'mse',
           L('Oynatıcı akışını yakala', 'Capture player stream'),
@@ -4236,6 +4297,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       );
       document.documentElement.append(this.host);
       this.ready = true;
+      this.offerUpdate();
       setInterval(() => {
         if (!this.host.isConnected) document.documentElement.append(this.host); // SPA'lar gövdeyi silebilir
         if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
@@ -4255,6 +4317,34 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.closeMenus();
       this.render();
       back?.focus({ preventScroll: true });
+    },
+    /** Yeni sürüm haberi: her sürüm için bir kez, kendiliğinden kaybolmaz. */
+    offerUpdate() {
+      if (this.notice || !IS_TOP || !shouldNotify()) return;
+      const close = () => {
+        this.notice.remove();
+        this.notice = null;
+      };
+      const version = newVersion();
+      markSeen();
+      this.notice = h(
+        'div',
+        { className: 'toast notice glass' },
+        h('span', {}, L(`Yeni sürüm var: ${version}`, `New version: ${version}`)),
+        h(
+          'button',
+          {
+            className: 'primary',
+            onclick: () => {
+              close();
+              installUpdate();
+            },
+          },
+          L('Güncelle', 'Update'),
+        ),
+        h('button', { onclick: close }, L('Sonra', 'Later')),
+      );
+      this.toasts.append(this.notice);
     },
     toast(msg) {
       this.init();
@@ -4319,6 +4409,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     render() {
       if (!this.ready) return;
       this.menuAt = 0;
+      this.offerUpdate();
       this.paintDock();
       this.track();
     },
@@ -4380,6 +4471,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     setInterval(() => releaseMemory(media()), 15000);
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     ui.keepHover();
+    checkUpdate();
+    document.addEventListener('visibilitychange', () => checkUpdate());
     let moved = 0;
     // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
     document.addEventListener(

@@ -5,6 +5,7 @@ Object.assign(globalThis, {
   top: globalThis,
   location: new URL('https://page.example/watch'),
   document: { baseURI: 'https://page.example/watch', querySelectorAll: () => [] },
+  open: () => null,
   GM_getValue: (k, d) => gm.get(k) ?? d,
   GM_setValue: (k, v) => gm.set(k, structuredClone(v)),
 });

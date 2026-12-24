@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-24
+
 ### Fixed
 - The download button and its menu keep their normal size inside scaled-down frames, such as design previews, where they were too small to click.
 
@@ -57,7 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.3
 [1.4.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.2
 [1.4.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.1
 [1.4.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.0

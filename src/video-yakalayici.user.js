@@ -2,7 +2,7 @@
 // @name         Video Yakalayıcı
 // @name:en      Video Downloader
 // @namespace    video-yakalayici
-// @version      1.4.0
+// @version      1.4.1
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -1665,6 +1665,8 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
 .pin{position:absolute;left:0;top:0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
+.pin .cap{transition:opacity .15s}
+.pin.idle:not(:hover,:focus-within,.open) .cap{opacity:.55}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
 .more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
@@ -1750,7 +1752,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const c = p.getBoundingClientRect();
       l = Math.max(l, c.left); t = Math.max(t, c.top); R = Math.min(R, c.right); B = Math.min(B, c.bottom);
     }
-    return { w: R - l, h: B - t, right: R, top: t };
+    return { w: R - l, h: B - t, left: l, top: t };
   }
   const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => { try { return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname; } catch { return u; } };
@@ -2053,12 +2055,17 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           const open = this.menuFor === v;
           b.menu.hidden = !open;
           b.more.ariaExpanded = String(open);
-          placeAt(b, r.right - b.offsetWidth - 10, r.top + 10);
+          b.classList.toggle('open', open);
+          // Üst-orta: köşelerde oynatıcıların kendi düğmeleri (ses, altyazı, kapat) bulunur.
+          const mid = r.left + r.w / 2, x = mid - b.offsetWidth / 2;
+          placeAt(b, x, r.top + 10);
           if (open) {
             this.paintMenu(b.menu, v);
             const below = innerHeight - r.top - 62, up = below < 170 && r.top > below;
             b.menu.className = `menu glass${up ? ' up' : ''}`;
             b.menu.style.maxHeight = `${Math.min(320, up ? r.top : below)}px`;
+            const w = b.menu.offsetWidth; // düğmenin altında ortalı, ekranın dışına taşmadan
+            b.menu.style.left = `${Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x}px`;
           }
         }
         this.mark.hidden = !this.markEl?.isConnected;
@@ -2074,7 +2081,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (b._st !== st) {
         b._st = st;
         const [cls, ic, tip] = {
-          idle: ['', 'down', L('Videoyu indir', 'Download video')], wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')], run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
+          idle: ['idle', 'down', L('Videoyu indir', 'Download video')], wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')], run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
           live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')], pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')], done: ['ok', 'ok', L('İndirildi', 'Downloaded')], err: ['bad', 'bad', L('İndirilemedi — ayrıntı için tıkla', 'Download failed. Click for details')],
         }[st];
         b.className = `${base} ${cls}`;

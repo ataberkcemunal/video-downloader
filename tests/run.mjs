@@ -237,17 +237,17 @@ test('gercek-zamanli-kayit', async (id) => {
   return `${n} kare`;
 });
 // ── Videonun üstündeki düğme ──
-const pinBox = (p, id) => p.evaluate((i) => { const v = document.getElementById(i), b = __vy.ui.pins.get(v); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(), q = v.getBoundingClientRect(); return { x: r.left, y: r.top, right: q.right - r.right, top: r.top - q.top, text: b.textContent }; }, id);
+const pinBox = (p, id) => p.evaluate((i) => { const v = document.getElementById(i), b = __vy.ui.pins.get(v); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(), q = v.getBoundingClientRect(); return { x: r.left, y: r.top, mid: r.left + r.width / 2 - q.left - q.width / 2, top: r.top - q.top, text: b.textContent }; }, id);
 const hoverPin = async (p, id) => { await p.evaluate((i) => document.getElementById(i).scrollIntoView({ block: 'center' }), id); await p.waitForTimeout(150); const r = await p.locator(`#${id}`).boundingBox(); await p.mouse.move(r.x + 200, r.y + 100); await p.mouse.move(r.x + 210, r.y + 130); await p.waitForTimeout(300); return pinBox(p, id); };
 test('dugme-kaydirmada-sabit', async () => {
   const p = await open('akis.html');
   await p.setViewportSize({ width: 900, height: 700 });
   const a = await hoverPin(p, 'v1');
-  assert(a && a.right === 10 && a.top === 10 && a.text === '', JSON.stringify(a));
+  assert(a && Math.abs(a.mid) < 1 && a.top === 10 && a.text === '', JSON.stringify(a));
   await p.evaluate(() => scrollBy(0, 90));
   await p.waitForTimeout(100);
   const b = await pinBox(p, 'v1');
-  assert(b.right === 10 && b.top === 10 && Math.abs(a.y - b.y - 90) < 1, JSON.stringify([a, b]));
+  assert(Math.abs(b.mid) < 1 && b.top === 10 && Math.abs(a.y - b.y - 90) < 1, JSON.stringify([a, b]));
   await hoverPin(p, 'v4');
   await p.evaluate(() => { kutu.scrollTop = 120; });
   await p.waitForTimeout(100);
@@ -269,6 +269,9 @@ test('dugme-onizlemede-tiklanir', async () => {
   assert(await p.evaluate(() => cikis === 0 && on.style.display === 'block'), 'önizleme kapandı');
   await p.mouse.click(b.x + 48, b.y + 18);
   assert(await p.evaluate(() => __vy.ui.menuFor === v1), 'menü açılmadı');
+  await p.waitForTimeout(100);
+  const m = await p.evaluate(() => { const r = __vy.ui.pins.get(v1).menu.getBoundingClientRect(), q = v1.getBoundingClientRect(); return r.left + r.width / 2 - q.left - q.width / 2; });
+  assert(Math.abs(m) < 1, `menü ortada değil: ${m}`);
   await p.mouse.move(210, 210);
   await p.waitForTimeout(200);
   assert(await p.evaluate(() => cikis === 0), 'videoya dönünce çıkış iletildi');

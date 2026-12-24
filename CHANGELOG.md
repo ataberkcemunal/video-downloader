@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-24
+
+### Changed
+- The download button now sits at the top center of the video, clear of the player's own corner buttons, and stays translucent until you point at it.
+
 ### Fixed
 - The download button can now be clicked on hover previews, such as those on the YouTube home page. Moving onto the button no longer closes the preview.
 
@@ -44,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.1
 [1.4.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.0
 [1.3.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.3.0

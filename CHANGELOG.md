@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
 ### Added
 - Update notice with an **Update** button when a new version is published. It can be turned off in the settings.
 - **Try again** button on failed downloads.
@@ -27,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 - Cookies are no longer sent between different sites under shared suffixes such as `com.tr`, `co.uk` and `github.io`, or between IP addresses.
-- Addresses found in iframes are encrypted before being passed to the top page, and forged messages are rejected.
+- On HTTPS pages, addresses found in iframes are encrypted before being passed to the top page, and forged messages are rejected.
 - Public sites cannot make the script request addresses on your private network.
 
 ## [1.4.3] - 2026-12-24
@@ -85,7 +87,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.4.3...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.5.0
 [1.4.3]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.3
 [1.4.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.2
 [1.4.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.1

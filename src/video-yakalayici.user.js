@@ -1773,6 +1773,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.mark = h('div', { className: 'mark', hidden: true });
       this.wrap = h('div', { className: 'r' }, this.mark, this.dock);
       root.append(this.wrap);
+      this.root = root;
       // Sayfanın kısayolları menüde yazarken tetiklenmesin.
       for (const ev of ['keydown', 'keyup', 'keypress']) root.addEventListener(ev, (e) => { if (ev === 'keydown' && e.key === 'Escape') { this.dockOpen = null; this.highlight(null); this.closeMenus(); this.render(); } e.stopPropagation(); });
       document.addEventListener('pointerdown', (e) => { if (e.target !== this.host) this.closeMenus(); }, true);
@@ -1984,6 +1985,27 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     render() { if (!this.ready) return; this.paintDock(); this.track(); },
 
     // ── Videonun üstündeki düğme ──
+    /**
+     * Düğme sayfanın kökünde durduğundan, fare videodan düğmeye geçince sayfa videodan çıkıldığını sanır;
+     * YouTube gibi üzerine gelince oynatan siteler önizlemeyi kapatır ve düğme tıklanamadan kaybolur.
+     * Çıkış olayları fare düğmedeyken bekletilir, düğmeden ayrılınca sayfaya iletilir.
+     */
+    keepHover() {
+      let held = [];
+      const release = (to) => {
+        const list = held;
+        held = [];
+        for (const [t, e] of list) if (!to || !t.contains(to)) t.dispatchEvent(new e.constructor(e.type, { bubbles: e.bubbles, cancelable: e.cancelable, composed: e.composed, view: W, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, relatedTarget: to, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary }));
+      };
+      for (const n of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) W.addEventListener(n, (e) => {
+        if (!this.ready || !e.isTrusted) return;
+        if (e.target === this.host) { if (!e.relatedTarget) release(null); return; } // fare pencereden çıktı
+        if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
+        held.push([e.target, e]);
+        e.stopImmediatePropagation();
+      }, true);
+      for (const n of ['pointerover', 'mouseover']) W.addEventListener(n, (e) => { if (held.length && e.isTrusted && e.target !== this.host) release(e.target); }, true);
+    },
     hover(e) {
       if (!this.ready) return;
       clearTimeout(this.ovTimer);
@@ -2089,6 +2111,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
   for (const ev of ['loadedmetadata', 'play']) document.addEventListener(ev, scheduleScan, true);
   wrap(W.HTMLMediaElement.prototype, 'play', (f, self, args) => { if (!self.isConnected && self.localName === 'video') { extraMedia.add(self); scheduleScan(); } return Reflect.apply(f, self, args); });
   new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  ui.keepHover();
   let moved = 0;
   document.addEventListener('pointermove', (e) => { const t = Date.now(); if (t - moved > 120) { moved = t; ui.hover(e); } }, { capture: true, passive: true });
   W.addEventListener('beforeunload', (e) => { if (tasks.some((t) => t.active)) e.preventDefault(); });

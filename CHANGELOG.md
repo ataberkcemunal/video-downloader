@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- The download button can now be clicked on hover previews, such as those on the YouTube home page. Moving onto the button no longer closes the preview.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

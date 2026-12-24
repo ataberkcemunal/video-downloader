@@ -71,6 +71,8 @@ PAGES['kayit.html'] = '<!doctype html><meta charset=utf-8><title>Deneme</title><
 const hlsVid = (id, url) => `<video id=${id} controls muted width=640 height=360 style="display:block;margin:40px"></video><script>{const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6});h.loadSource("${url}");h.attachMedia(${id})}</script>`;
 PAGES['coklu.html'] = `<!doctype html><meta charset=utf-8><title>Çoklu</title><script src="/mod/hls.js/dist/hls.min.js"></script>${hlsVid('v1', '/ts/master.m3u8')}`;
 PAGES['akis.html'] = `<!doctype html><meta charset=utf-8><title>Akış</title><script src="/mod/hls.js/dist/hls.min.js"></script><div style="height:300px"></div>${hlsVid('v1', '/ts/v.m3u8')}${hlsVid('v2', '/ts/l.m3u8')}${hlsVid('v3', '/disc/v.m3u8')}<div id=kutu style="height:300px;overflow:auto"><video id=v4 src="/direct.mp4" width=640 height=360></video><div style="height:900px"></div></div><div style="height:1500px"></div>`;
+// YouTube ana sayfası gibi: video yalnızca fare üstündeyken görünür, çıkınca kapanır.
+PAGES['onizleme.html'] = `<!doctype html><meta charset=utf-8><title>Önizleme</title><canvas id=c width=640 height=360 hidden></canvas><div id=kart style="position:relative;width:640px;height:360px;margin:40px;background:#888"><div id=on style="position:absolute;inset:0;display:none"><video id=v1 muted autoplay width=640 height=360></video></div></div><script>const x=c.getContext("2d");setInterval(()=>x.fillRect(0,0,640,360),40);v1.srcObject=c.captureStream(25);window.cikis=0;kart.addEventListener("mouseenter",()=>{on.style.display="block"});on.addEventListener("mouseleave",()=>{cikis++;on.style.display="none"})</script>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 
@@ -254,6 +256,26 @@ test('dugme-kaydirmada-sabit', async () => {
   await p.evaluate(() => { kutu.scrollTop = 600; });
   await p.waitForTimeout(100);
   assert((await pinBox(p, 'v4')) === null, 'görünmeyen videoda düğme kaldı');
+});
+test('dugme-onizlemede-tiklanir', async () => {
+  const p = await open('onizleme.html');
+  await p.mouse.move(200, 200);
+  await p.mouse.move(210, 210);
+  await p.waitForTimeout(400);
+  const b = await pinBox(p, 'v1');
+  assert(b, 'düğme çıkmadı');
+  await p.mouse.move(b.x + 48, b.y + 18);
+  await p.waitForTimeout(400);
+  assert(await p.evaluate(() => cikis === 0 && on.style.display === 'block'), 'önizleme kapandı');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  assert(await p.evaluate(() => __vy.ui.menuFor === v1), 'menü açılmadı');
+  await p.mouse.move(210, 210);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => cikis === 0), 'videoya dönünce çıkış iletildi');
+  await p.mouse.move(b.x + 48, b.y + 18);
+  await p.mouse.move(800, 600);
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => cikis === 1 && on.style.display === 'none'), 'uzaklaşınca önizleme kapanmadı');
 });
 // v1 ve v2 aynı sürede: eşleşme belirsiz, oynatıcı akışından doğru video gelmeli. v3 süresiyle ayrılır, v4 doğrudan dosya.
 for (const [id, exp] of [['v1', {}], ['v2', { w: 320 }], ['v3', { dur: 16, frames: 400 }], ['v4', {}]]) {

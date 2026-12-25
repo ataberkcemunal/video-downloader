@@ -78,6 +78,21 @@ User-facing strings are written as `L('Turkish', 'English')`; `npm run check` fa
 
 Updates reach users only when the version increases, so bump `version` in `package.json` and run the build.
 
+## Disclaimer
+
+- This is an independent project. It is not affiliated with, endorsed by or sponsored by any website
+  or video service it may work on. Trademarks belong to their owners.
+- The script does not grant you any rights to the videos you save. Save only your own content or
+  content you have permission or another legal right to save. Do not republish or sell other
+  people's work without permission.
+- DRM-protected video is not supported, and requests to bypass DRM will not be accepted.
+- You are responsible for how you use the script, including compliance with copyright and privacy
+  law and with each site's terms. Using it may breach those terms.
+- The script is provided "as is", without warranty of any kind. To the extent permitted by law, the
+  author is not liable for damages arising from its use.
+- Rights holders can report concerns about this repository by opening an
+  [issue](https://github.com/ataberkcemunal/video-downloader/issues).
+
 ## Credits
 
 Screenshots show [Big Buck Bunny](https://peach.blender.org/), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

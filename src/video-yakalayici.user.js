@@ -76,6 +76,8 @@
   }
   const shadowRoots = new WeakRefSet();
   const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
+  /** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
+  const encrypted = new WeakSet();
   const media = () => [
     ...new Set(
       [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]
@@ -3358,6 +3360,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     );
   }
 
+  /** DRM korumalı olduğu anlaşılan video; üstünde düğme gösterilmez. */
+  const isDrm = (v) => encrypted.has(v) || mseList.some((c) => c.drm && c.video() === v) || !!itemOf(v)?.drm;
+
   /** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede indirir. */
   async function quickDownload(v) {
     scanDom();
@@ -3375,7 +3380,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       it = streamItem(v);
     }
     const cap = mseList.find((c) => c.bytes && c.video() === v);
-    if (cap?.drm || it?.drm) return view.toast(new DrmError().message);
+    if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
     if (it) return download(it, settings.askWhere, v);
     if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, settings.askWhere, v);
     const rec = recordItems.get(v);
@@ -3905,7 +3910,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           const v = t.el?.deref();
           if (v && v.localName === 'video' && this.taskOf(v)) want.add(v);
         }
-        for (const v of want) if (!v.isConnected) want.delete(v);
+        for (const v of want) if (!v.isConnected || (!this.taskOf(v) && isDrm(v))) want.delete(v);
         if (this.menuFor && !want.has(this.menuFor)) this.menuFor = null;
         for (const [v, b] of this.pins)
           if (!want.has(v)) {
@@ -4430,6 +4435,21 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
   }
 
+  /** DRM kullanan oynatıcıyı işaretler; olaylar gölge kökten dışarı çıkmadığından her kök ayrı dinlenir. */
+  function watchDrm(root) {
+    root.addEventListener(
+      'encrypted',
+      (e) => {
+        encrypted.add(e.target);
+        for (const c of mseList) if (c.video() === e.target) c.drm = true;
+        ui.changed();
+      },
+      true,
+    );
+    // Aynı öğeye yeni bir video yüklenince işaret kalkar.
+    root.addEventListener('loadstart', (e) => encrypted.delete(e.target), true);
+  }
+
   function start() {
     Object.assign(view, {
       changed: () => ui.changed(),
@@ -4443,23 +4463,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     wrap(W.Element.prototype, 'attachShadow', (f, self, args) => {
       const r = Reflect.apply(f, self, args);
       shadowRoots.add(r);
+      watchDrm(r);
       scheduleScan();
       return r;
     });
     if (settings.mse) hookMse();
     hookNetwork();
-    // DRM kullanan oynatıcıyı işaretle; bu akışlar bilerek indirilmez.
-    document.addEventListener(
-      'encrypted',
-      (e) => {
-        for (const c of mseList)
-          if (c.video() === e.target) {
-            c.drm = true;
-            ui.changed();
-          }
-      },
-      true,
-    );
+    watchDrm(document);
     for (const ev of ['loadedmetadata', 'play']) document.addEventListener(ev, scheduleScan, true);
     wrap(W.HTMLMediaElement.prototype, 'play', (f, self, args) => {
       if (!self.isConnected && self.localName === 'video') {

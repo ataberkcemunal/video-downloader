@@ -458,6 +458,38 @@ test('dugme-kaydirmada-sabit', async () => {
   await p.waitForTimeout(100);
   assert((await pinBox(p, 'v4')) === null, 'görünmeyen videoda düğme kaldı');
 });
+test('drm-dugme-gizli', async () => {
+  const p = await open('akis.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  assert(await hoverPin(p, 'v4'), 'DRM öncesi düğme yok');
+  await p.evaluate(() => v4.dispatchEvent(new Event('encrypted')));
+  await p.waitForTimeout(400);
+  assert((await pinBox(p, 'v4')) === null, 'şifreli videoda düğme kaldı');
+  assert((await hoverPin(p, 'v4')) === null, 'üzerine gelince düğme yeniden çıktı');
+  assert(await hoverPin(p, 'v1'), 'DRM’siz videonun düğmesi de gizlendi');
+  // Aynı öğeye yeni video yüklenince düğme geri gelir.
+  await p.evaluate(() => v4.load());
+  await p.waitForTimeout(500);
+  assert(await hoverPin(p, 'v4'), 'yeni videoda düğme geri gelmedi');
+  // Manifestten anlaşılan DRM
+  await p.evaluate(() => {
+    __vy.items.get(v4.currentSrc.split('#')[0]).drm = true;
+  });
+  await p.waitForTimeout(100);
+  assert((await pinBox(p, 'v4')) === null, 'manifesti DRM’li videoda düğme kaldı');
+  // Gölge kökteki oynatıcı
+  await p.evaluate(() => {
+    const d = document.body.appendChild(document.createElement('div'));
+    window.golge = d.attachShadow({ mode: 'open' }).appendChild(document.createElement('video'));
+    window.golge.dispatchEvent(new Event('encrypted'));
+    __vy.ui.hoverEl = window.golge;
+    window.golge.style.cssText = 'display:block;width:400px;height:300px';
+    d.scrollIntoView();
+    __vy.ui.track();
+  });
+  await p.waitForTimeout(200);
+  assert(await p.evaluate(() => !__vy.ui.pins.has(window.golge)), 'gölge kökteki DRM’li videoda düğme çıktı');
+});
 // v1 ve v2 aynı sürede: eşleşme belirsiz, oynatıcı akışından doğru video gelmeli. v3 süresiyle ayrılır, v4 doğrudan dosya.
 for (const [id, exp] of [
   ['v1', {}],

@@ -1,4 +1,4 @@
-import { quickDownload } from '../actions.js';
+import { isDrm, quickDownload } from '../actions.js';
 import { L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
@@ -155,7 +155,7 @@ export const pin = {
         const v = t.el?.deref();
         if (v && v.localName === 'video' && this.taskOf(v)) want.add(v);
       }
-      for (const v of want) if (!v.isConnected) want.delete(v);
+      for (const v of want) if (!v.isConnected || (!this.taskOf(v) && isDrm(v))) want.delete(v);
       if (this.menuFor && !want.has(this.menuFor)) this.menuFor = null;
       for (const [v, b] of this.pins)
         if (!want.has(v)) {

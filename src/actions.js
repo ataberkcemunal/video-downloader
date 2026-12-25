@@ -1,11 +1,12 @@
 import { downloadCapture, mseList, recordElement, walkCapture } from './capture.js';
 import { L, W } from './core/env.js';
+import { encrypted } from './core/media-elements.js';
 import { BlobSink, FileSink, extOfMime, saveBlob } from './core/sinks.js';
 import { Task } from './core/tasks.js';
 import { AbortedError, DrmError, extOf, safeName, sleep } from './core/util.js';
 import { view } from './core/view.js';
 import { downloadDirect, downloadStreams } from './download.js';
-import { VIDEO_EXT, buildSources, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
+import { VIDEO_EXT, buildSources, itemOf, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
 import { recordItems, scanDom } from './scan.js';
 import { settings } from './settings.js';
 
@@ -111,6 +112,9 @@ export function grabAll(cap, el = cap.video()) {
   );
 }
 
+/** DRM korumalı olduğu anlaşılan video; üstünde düğme gösterilmez. */
+export const isDrm = (v) => encrypted.has(v) || mseList.some((c) => c.drm && c.video() === v) || !!itemOf(v)?.drm;
+
 /** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede indirir. */
 export async function quickDownload(v) {
   scanDom();
@@ -128,7 +132,7 @@ export async function quickDownload(v) {
     it = streamItem(v);
   }
   const cap = mseList.find((c) => c.bytes && c.video() === v);
-  if (cap?.drm || it?.drm) return view.toast(new DrmError().message);
+  if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
   if (it) return download(it, settings.askWhere, v);
   if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, settings.askWhere, v);
   const rec = recordItems.get(v);

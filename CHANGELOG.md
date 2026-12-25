@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- The download button no longer appears on videos detected as DRM-protected.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

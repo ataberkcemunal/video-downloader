@@ -22,6 +22,8 @@ class WeakRefSet {
 }
 export const shadowRoots = new WeakRefSet();
 export const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
+/** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
+export const encrypted = new WeakSet();
 export const media = () => [
   ...new Set(
     [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]

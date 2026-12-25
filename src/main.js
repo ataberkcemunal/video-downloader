@@ -1,6 +1,6 @@
 import { hookMse, mseList, releaseMemory } from './capture.js';
 import { HOST, IS_TOP, L, W } from './core/env.js';
-import { extraMedia, media, shadowRoots } from './core/media-elements.js';
+import { encrypted, extraMedia, media, shadowRoots } from './core/media-elements.js';
 import { tasks } from './core/tasks.js';
 import { wrap } from './core/util.js';
 import { view } from './core/view.js';
@@ -27,6 +27,21 @@ function registerMenu() {
   }
 }
 
+/** DRM kullanan oynatıcıyı işaretler; olaylar gölge kökten dışarı çıkmadığından her kök ayrı dinlenir. */
+function watchDrm(root) {
+  root.addEventListener(
+    'encrypted',
+    (e) => {
+      encrypted.add(e.target);
+      for (const c of mseList) if (c.video() === e.target) c.drm = true;
+      ui.changed();
+    },
+    true,
+  );
+  // Aynı öğeye yeni bir video yüklenince işaret kalkar.
+  root.addEventListener('loadstart', (e) => encrypted.delete(e.target), true);
+}
+
 function start() {
   Object.assign(view, {
     changed: () => ui.changed(),
@@ -40,23 +55,13 @@ function start() {
   wrap(W.Element.prototype, 'attachShadow', (f, self, args) => {
     const r = Reflect.apply(f, self, args);
     shadowRoots.add(r);
+    watchDrm(r);
     scheduleScan();
     return r;
   });
   if (settings.mse) hookMse();
   hookNetwork();
-  // DRM kullanan oynatıcıyı işaretle; bu akışlar bilerek indirilmez.
-  document.addEventListener(
-    'encrypted',
-    (e) => {
-      for (const c of mseList)
-        if (c.video() === e.target) {
-          c.drm = true;
-          ui.changed();
-        }
-    },
-    true,
-  );
+  watchDrm(document);
   for (const ev of ['loadedmetadata', 'play']) document.addEventListener(ev, scheduleScan, true);
   wrap(W.HTMLMediaElement.prototype, 'play', (f, self, args) => {
     if (!self.isConnected && self.localName === 'video') {

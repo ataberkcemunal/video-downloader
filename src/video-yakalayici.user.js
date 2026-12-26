@@ -3273,13 +3273,14 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
 .pin .cap{transition:background-color .15s}
-.pin.idle:not(:hover,:focus-within,.open) .cap{background:#14171cb8}
+.pin.idle:not(:focus-within,.open) .cap{background:#14171cb8}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
 .more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
 .more[aria-expanded=true] svg{transform:rotate(180deg)}
 .go:hover,.more:hover{background:var(--hov);color:var(--fg)}
-.pin .cap:hover,.dock .cap:hover{background:#0c0e12f0}.pin .go:hover,.pin .more:hover,.dock .go:hover{background:none}
+.pin .go,.pin .more,.dock .go{transition:background-color .15s,color .15s}.pin .go:hover,.pin .more:hover,.dock .go:hover{background:#08090ce0}
+.pin .more{box-shadow:inset 1px 0 var(--line)}
 .pin .go>svg:first-child{transition:transform .15s}.pin .go:hover>svg:first-child{transform:scale(1.12)}
 .go .a{transition:transform .18s}.go:hover .a{transform:translateY(1.5px)}
 .go .ring{position:absolute;inset:3px 4px;width:30px;height:28px;stroke:var(--ac);stroke-width:2;transform:rotate(-90deg)}

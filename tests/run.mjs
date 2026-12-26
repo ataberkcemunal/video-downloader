@@ -982,7 +982,7 @@ for (const [id, page, type] of [
     return `${n} kare`;
   });
 }
-// Fare düğmeye gelince zemin açılıp solmamalı, koyulaşmalı.
+// Simge ve ok iki ayrı bölümdür: yalnızca farenin olduğu bölüm koyulaşır, hiçbiri açılıp solmaz.
 test('dugme-uzerine-gelince', async (id) => {
   const p = await open('kayit.html');
   await p.setViewportSize({ width: 900, height: 700 });
@@ -993,8 +993,10 @@ test('dugme-uzerine-gelince', async (id) => {
   const light = async (n) => {
     const f = path.join(out, `ui-${id}-${n}.png`);
     await p.screenshot({ path: f, clip });
-    // Simgenin solundaki boş zemin: 6×6 piksel ortalaması
-    return spawnSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'crop=4:10:14:22,scale=1:1,format=gray', '-f', 'rawvideo', '-']).stdout[0];
+    // Simgenin solundaki ve okun altındaki boş zeminin ortalaması
+    return ['4:10:14:22', '10:4:55:38'].map(
+      (c) => spawnSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${c},scale=1:1,format=gray`, '-f', 'rawvideo', '-']).stdout[0],
+    );
   };
   await p.waitForTimeout(300);
   const idle = await light('once');
@@ -1007,8 +1009,11 @@ test('dugme-uzerine-gelince', async (id) => {
     await p.waitForTimeout(400);
     seen.push(await light(n));
   }
-  assert(seen[1] < idle && seen[2] < idle, `zemin parlaklığı: ${seen}`);
-  return `parlaklık ${seen.join(' → ')}`;
+  const [, go, more] = seen,
+    note = `simge/ok zemini ${seen.map((x) => x.join('/')).join(' → ')}`;
+  assert(go[0] < idle[0] - 15 && Math.abs(go[1] - idle[1]) < 4, note);
+  assert(more[1] < idle[1] - 15 && Math.abs(more[0] - idle[0]) < 4, note);
+  return note;
 });
 test('kose-etiketi', async () => {
   const p = await open('coklu.html');
@@ -1016,6 +1021,8 @@ test('kose-etiketi', async () => {
   await p.waitForFunction(() => v1.readyState >= 2);
   await hoverPin(p, 'v1');
   await waitItem(p, 'hls');
+  // Parçalar bekletilir; yoksa kısa örnek, etiketler denetlenirken inip bitebilir.
+  await p.route(/\.(ts|m4s|mp4|aac)(\?|$)/, () => {});
   await p.evaluate(() => {
     __vy.download(
       [...__vy.items.values()].find((x) => x.type === 'hls'),
@@ -1482,8 +1489,11 @@ test('iframede-kapatilan-acilir', async () => {
     f.src = 'http://127.0.0.1:8801/bos.html';
     document.body.append(f);
   });
-  await p.waitForTimeout(600);
-  const f = p.frames().find((x) => x.url().includes('127.0.0.1'));
+  const frame = () => p.frames().find((x) => x.url().includes('127.0.0.1'));
+  await until(frame);
+  const f = frame();
+  await f.waitForLoadState('load');
+  await p.waitForTimeout(300);
   const m = await f.evaluate(() => ({ menu: (window.__menu || []).map((x) => x[0]), fetch: window.fetch.toString().includes('native') }));
   assert(m.menu.length === 1 && /127\.0\.0\.1 için etkinleştir/.test(m.menu[0]), JSON.stringify(m));
 });

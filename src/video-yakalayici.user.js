@@ -3272,8 +3272,8 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
 .pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
 .cap{display:flex;height:36px;border-radius:12px}
-.pin .cap{transition:opacity .15s}
-.pin.idle:not(:hover,:focus-within,.open) .cap{opacity:.55}
+.pin .cap{transition:background-color .15s}
+.pin.idle:not(:hover,:focus-within,.open) .cap{background:#14171cb8}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
 .more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}

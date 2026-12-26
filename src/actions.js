@@ -110,6 +110,16 @@ export async function download(it, toDisk, el = videoOf(it)) {
   const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
   return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
 }
+/** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
+export function recordCapture(cap, el = cap.video()) {
+  const audio = !cap.mimes.some((m) => /^video/.test(m));
+  return launch(
+    `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
+    settings.askWhere,
+    (t, s) => downloadCapture(t, cap, s, t.title, true),
+    el,
+  );
+}
 export function grabAll(cap, el = cap.video()) {
   const audio = !cap.mimes.some((m) => /^video/.test(m));
   return launch(
@@ -145,7 +155,7 @@ export async function quickDownload(v) {
   const cap = mseList.find((c) => c.bytes && c.video() === v);
   if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
   if (it) return download(it, settings.askWhere, v);
-  if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, settings.askWhere, v);
+  if (cap) return isFinite(v.duration) ? grabAll(cap, v) : recordCapture(cap, v);
   const rec = recordItems.get(v);
   if (rec) {
     view.toast(

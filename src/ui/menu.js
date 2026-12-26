@@ -1,4 +1,4 @@
-import { download, grabAll } from '../actions.js';
+import { download, grabAll, recordCapture } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
 import { DrmError, fmtSize, fmtTime } from '../core/util.js';
@@ -79,23 +79,31 @@ export const menu = {
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
         else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
         else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
+        else if (cap && isFinite(v.duration))
+          out.push(
+            this.row(
+              L('Şu anki kalite', 'Current quality'),
+              now,
+              this.pick(() => grabAll(cap, v)),
+              L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
+              whole(cap, v),
+            ),
+          );
         else if (cap)
           out.push(
-            isFinite(v.duration)
-              ? this.row(
-                  L('Şu anki kalite', 'Current quality'),
-                  now,
-                  this.pick(() => grabAll(cap, v)),
-                  L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
-                  whole(cap, v),
-                )
-              : this.row(
-                  L('Yakalanan kısmı indir', 'Download captured part'),
-                  now,
-                  this.pick(() => download(cap, settings.askWhere, v)),
-                  '',
-                  captured(cap),
-                ),
+            this.row(
+              L('Canlı yayını kaydet', 'Record live stream'),
+              now,
+              this.pick(() => recordCapture(cap, v)),
+              L('Yakalanan kısımla birlikte, sen bitirene kadar kaydeder', 'Records until you finish, including the captured part'),
+            ),
+            this.row(
+              L('Yakalanan kısmı indir', 'Download captured part'),
+              now,
+              this.pick(() => download(cap, settings.askWhere, v)),
+              '',
+              captured(cap),
+            ),
           );
         else if (rec)
           out.push(

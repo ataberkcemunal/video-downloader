@@ -29,6 +29,32 @@
 (function () {
   'use strict';
 
+  const u16 = (n) => [(n >>> 8) & 255, n & 255];
+  const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const u64 = (n) => [...u32(Math.floor(n / 4294967296)), ...u32(n % 4294967296)];
+  const str = (s) => [...s].map((c) => c.charCodeAt(0));
+  const rd16 = (b, o) => (b[o] << 8) | b[o + 1];
+  const rd32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+  const rd64 = (b, o) => rd32(b, o) * 4294967296 + rd32(b, o + 4);
+  const tag4 = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  const cat = (parts) => {
+    let n = 0;
+    for (const p of parts) n += p.length;
+    const out = new Uint8Array(n);
+    n = 0;
+    for (const p of parts) {
+      out.set(p, n);
+      n += p.length;
+    }
+    return out;
+  };
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const box = (type, ...parts) => {
+    const body = cat(parts);
+    return cat([u32(body.length + 8), str(type), body]);
+  };
+  const zeros = (n) => new Uint8Array(n);
+
   /**
    * Sayfanın gerçek penceresi; betik yöneticisi yalıtılmış bir `window` verebilir.
    * @type {any}
@@ -85,32 +111,6 @@
         .concat(extraMedia.values()),
     ),
   ];
-
-  const u16 = (n) => [(n >>> 8) & 255, n & 255];
-  const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-  const u64 = (n) => [...u32(Math.floor(n / 4294967296)), ...u32(n % 4294967296)];
-  const str = (s) => [...s].map((c) => c.charCodeAt(0));
-  const rd16 = (b, o) => (b[o] << 8) | b[o + 1];
-  const rd32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
-  const rd64 = (b, o) => rd32(b, o) * 4294967296 + rd32(b, o + 4);
-  const tag4 = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
-  const cat = (parts) => {
-    let n = 0;
-    for (const p of parts) n += p.length;
-    const out = new Uint8Array(n);
-    n = 0;
-    for (const p of parts) {
-      out.set(p, n);
-      n += p.length;
-    }
-    return out;
-  };
-  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-  const box = (type, ...parts) => {
-    const body = cat(parts);
-    return cat([u32(body.length + 8), str(type), body]);
-  };
-  const zeros = (n) => new Uint8Array(n);
 
   // Bellek hedefi: parçaları Blob'a çevirir; Chrome büyük Blob'ları diske taşır.
   class BlobSink {
@@ -344,6 +344,40 @@
 
   let lastId = 0;
   const nextId = () => ++lastId;
+
+  let worker = null,
+    seq = 0;
+  const waiting = new Map();
+  function start$1() {
+    const url = nativeCreateURL(new Blob(['onmessage=(e)=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], { type: 'text/javascript' }));
+    let src = url;
+    if (W.trustedTypes)
+      src = W.trustedTypes.createPolicy(`vy-${Math.random().toString(36).slice(2)}`, { createScriptURL: (s) => s }).createScriptURL(url);
+    const w = new W.Worker(src);
+    w.onmessage = (e) => {
+      waiting.get(e.data)?.();
+      waiting.delete(e.data);
+    };
+    w.onerror = (e) => e.preventDefault();
+    return w;
+  }
+  /**
+   * Arka plan sekmesinde de zamanında uyanan bekleme. Chrome gizli sekmede sayfa zamanlayıcılarını dakikada
+   * bire kadar yavaşlatır, işçininkileri yavaşlatmaz. İşçiye izin vermeyen sitelerde sıradan bekleme geçerlidir.
+   */
+  function steadySleep(ms) {
+    const id = ++seq;
+    const tick = new Promise((r) => {
+      try {
+        worker ??= start$1();
+        waiting.set(id, () => r(undefined));
+        worker.postMessage([id, ms]);
+      } catch {
+        worker ??= { postMessage() {} }; // her turda yeniden deneme
+      }
+    });
+    return Promise.race([tick, sleep(ms)]).finally(() => waiting.delete(id));
+  }
 
   /**
    * Çekirdek modüller arayüzü tanımaz; değişikliği buradan bildirir.
@@ -1636,13 +1670,17 @@
         const sb = Reflect.apply(f, self, args);
         try {
           const cap = capOf(self),
-            rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false };
+            rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false, since: 0 };
           cap.buffers.push(rec);
           sbMap.set(sb, rec);
           sb.addEventListener('updateend', () => {
             if (!rec.kept) return; // bellek dolunca saklanmayan veri yakalanmış sayılmasın
             try {
-              for (let i = 0; i < sb.buffered.length; i++) rec.ranges = addRange(rec.ranges, sb.buffered.start(i), sb.buffered.end(i));
+              for (let i = 0; i < sb.buffered.length; i++) {
+                const a = Math.max(rec.since, sb.buffered.start(i)),
+                  b = sb.buffered.end(i);
+                if (b > a) rec.ranges = addRange(rec.ranges, a, b);
+              }
             } catch {
               /* kaldırılmış tampon */
             }
@@ -1734,58 +1772,107 @@
     }
     return true;
   }
-  /** Yakalanan izleri oynatıcıya verildiği biçimde, her birini ayrı dosyaya yazar. */
-  async function saveRaw(task, recs, sink, name) {
-    task.total = recs.reduce((n, r) => n + r.log.length, 0);
-    task.warn = rawWarning(recs.length);
-    for (const [i, r] of recs.entries()) {
-      const out = i ? new BlobSink() : sink;
-      for (const e of [...r.log]) {
-        await task.gate();
-        task.done++;
-        if (!e.abort) await out.write(new Uint8Array(await e.blob.arrayBuffer()));
-      }
-      const file = name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
-      await out.close(file, mimeOf(file.split('.').pop()));
-    }
+  const isInit = (d) => /^(ftyp|moov)$/.test(tag4(d, 4)) || rd32(d, 0) === 0x1a45dfa3;
+  /** Dosyaya yazılan veriyi bellekten düşürür; sonraki kayıtlar açılabilsin diye son başlık parçası kalır. */
+  function release(cap, rec, e, data) {
+    const drops = isInit(data) ? rec.log.filter((x) => x.init) : [e];
+    if (isInit(data)) e.init = true;
+    rec.log = rec.log.filter((x) => !drops.includes(x));
+    for (const x of drops) cap.bytes -= x.blob?.size || 0;
+    if (cap.full && cap.bytes < (settings.mseLimitMB * 2 ** 20) / 2) cap.full = false;
   }
 
-  async function downloadCapture(task, cap, sink, name) {
+  /**
+   * Yakalanan veriyi dosyaya yazar. `live` ise durmaz: oynatıcıya yeni gelen veriyi, kullanıcı bitirene
+   * ya da yayın kapanana dek ekler. MP4'e çevrilemeyen izler özgün biçimiyle ayrı dosyalara yazılır.
+   */
+  async function downloadCapture(task, cap, sink, name, live = false) {
     cap.busy = true;
-    try {
-      const recs = cap.buffers.filter((b) => b.log.length);
-      if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
-      for (const r of recs)
-        if (!(await convertible(r))) {
-          await saveRaw(task, recs, sink, name);
-          return;
-        }
-      const all = recs.flatMap((r, i) => r.log.map((e) => ({ r, e, i }))).sort((a, b) => a.e.n - b.e.n);
-      const w = new Mp4Writer(sink);
-      await w.begin();
-      task.total = all.length;
-      const state = new Map();
-      for (const { r, e, i } of all) {
-        await task.gate();
+    task.live = live;
+    const state = new Map(),
+      outs = new Map();
+    let w = null,
+      raw = false,
+      last = 0,
+      wrote = false;
+    const consume = async (r, e) => {
+      if (e.abort) {
+        state.get(r)?.dem.reset();
+        return;
+      }
+      const data = new Uint8Array(await e.blob.arrayBuffer());
+      if (raw) {
+        if (!outs.has(r)) outs.set(r, outs.size ? new BlobSink() : sink);
+        await outs.get(r).write(data);
+      } else {
         let s = state.get(r);
-        task.done++;
-        if (e.abort) {
-          s?.dem.reset();
-          continue;
-        }
-        const data = new Uint8Array(await e.blob.arrayBuffer());
         if (!s || s.mime !== e.mime) {
-          const type = typeOfMime(e.mime, data);
-          const dem = makeDemuxer(type);
+          const dem = makeDemuxer(typeOfMime(e.mime, data));
           if (!dem) throw new Error(L(`Desteklenmeyen akış türü: ${e.mime}`, `Unsupported stream type: ${e.mime}`));
           state.set(r, (s = { dem, mime: e.mime }));
         }
-        for (const b of s.dem.push(data)) await w.addBatch(i, b, e.off || 0);
+        s.off = e.off || 0;
+        for (const b of s.dem.push(data)) {
+          await w.addBatch(cap.buffers.indexOf(r), b, s.off);
+          wrote = true;
+        }
       }
-      for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(recs.indexOf(r), b, r.log.at(-1).off || 0);
+      if (live) {
+        task.addBytes(data.length);
+        release(cap, r, e, data);
+      }
+    };
+    try {
+      const recs = cap.buffers.filter((b) => b.log.length);
+      if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
+      for (const r of recs) if (!(await convertible(r))) raw = true;
+      if (!raw) {
+        w = new Mp4Writer(sink);
+        await w.begin();
+      }
+      const gap = L(
+        'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
+        'Part of the recording may be missing because the capture memory was full.',
+      );
+      try {
+        for (;;) {
+          const closed = cap.dead || cap.ms.deref()?.readyState !== 'open';
+          const next = cap.buffers.flatMap((r) => r.log.filter((e) => e.n > last).map((e) => ({ r, e }))).sort((a, b) => a.e.n - b.e.n);
+          if (!live) task.total = next.length;
+          else if (cap.full) task.warn = gap;
+          for (const { r, e } of next) {
+            await task.gate();
+            last = e.n;
+            await consume(r, e);
+            task.done++;
+          }
+          if (!live || task.stopped || closed) break;
+          await Promise.race([steadySleep(500), task.stopP]);
+          await task.gate();
+        }
+      } catch (e) {
+        // Uzun kayıt tek bozuk parça yüzünden kaybolmasın.
+        if (!live || !wrote || e instanceof AbortedError || e instanceof DrmError) throw e;
+        task.warn = L(
+          `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+          `Recording was cut off (${e.message}). The part recorded so far was saved.`,
+        );
+      }
+      if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+      if (raw) {
+        task.note = '';
+        task.warn ||= rawWarning(outs.size);
+        let i = 0;
+        for (const [r, out] of outs) {
+          const file = name.replace(/\.[^.]+$/, `${i++ ? `.${i}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
+          await out.close(file, mimeOf(file.split('.').pop()));
+        }
+        return;
+      }
+      for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
       const { tracks, duration } = await w.finish();
       if (tracks.some((t) => t.entries.length > 1))
-        task.warn = L(
+        task.warn ||= L(
           'Yakalama sırasında kalite değişmiş; bazı oynatıcılarda sorun olursa kaliteyi sabitleyip yeniden dene.',
           'The quality changed during capture. If the file doesn’t play well, lock the quality in the player and try again.',
         );
@@ -1796,6 +1883,12 @@
       throw e;
     } finally {
       cap.busy = false;
+      // Kaydedilip bellekten düşen bölüm "yakalanan" süreye yeniden sayılmasın.
+      if (live)
+        for (const r of cap.buffers) {
+          r.since = Math.max(0, ...r.ranges.map((x) => x[1]));
+          r.ranges = [];
+        }
     }
   }
 
@@ -3128,40 +3221,6 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
 @media print{.r{display:none}}
 [hidden]{display:none!important}`;
 
-  let worker = null,
-    seq = 0;
-  const waiting = new Map();
-  function start$1() {
-    const url = nativeCreateURL(new Blob(['onmessage=(e)=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], { type: 'text/javascript' }));
-    let src = url;
-    if (W.trustedTypes)
-      src = W.trustedTypes.createPolicy(`vy-${Math.random().toString(36).slice(2)}`, { createScriptURL: (s) => s }).createScriptURL(url);
-    const w = new W.Worker(src);
-    w.onmessage = (e) => {
-      waiting.get(e.data)?.();
-      waiting.delete(e.data);
-    };
-    w.onerror = (e) => e.preventDefault();
-    return w;
-  }
-  /**
-   * Arka plan sekmesinde de zamanında uyanan bekleme. Chrome gizli sekmede sayfa zamanlayıcılarını dakikada
-   * bire kadar yavaşlatır, işçininkileri yavaşlatmaz. İşçiye izin vermeyen sitelerde sıradan bekleme geçerlidir.
-   */
-  function steadySleep(ms) {
-    const id = ++seq;
-    const tick = new Promise((r) => {
-      try {
-        worker ??= start$1();
-        waiting.set(id, () => r(undefined));
-        worker.postMessage([id, ms]);
-      } catch {
-        worker ??= { postMessage() {} }; // her turda yeniden deneme
-      }
-    });
-    return Promise.race([tick, sleep(ms)]).finally(() => waiting.delete(id));
-  }
-
   // ── Segment indirme (HLS + DASH) ──
   async function decrypt(task, data, key, seq, referer) {
     if (!aes)
@@ -3626,6 +3685,16 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
     return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
   }
+  /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
+  function recordCapture(cap, el = cap.video()) {
+    const audio = !cap.mimes.some((m) => /^video/.test(m));
+    return launch(
+      `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
+      settings.askWhere,
+      (t, s) => downloadCapture(t, cap, s, t.title, true),
+      el,
+    );
+  }
   function grabAll(cap, el = cap.video()) {
     const audio = !cap.mimes.some((m) => /^video/.test(m));
     return launch(
@@ -3661,7 +3730,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     const cap = mseList.find((c) => c.bytes && c.video() === v);
     if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
     if (it) return download(it, settings.askWhere, v);
-    if (cap) return isFinite(v.duration) ? grabAll(cap, v) : download(cap, settings.askWhere, v);
+    if (cap) return isFinite(v.duration) ? grabAll(cap, v) : recordCapture(cap, v);
     const rec = recordItems.get(v);
     if (rec) {
       view.toast(
@@ -3747,23 +3816,31 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
           else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
           else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
+          else if (cap && isFinite(v.duration))
+            out.push(
+              this.row(
+                L('Şu anki kalite', 'Current quality'),
+                now,
+                this.pick(() => grabAll(cap, v)),
+                L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
+                whole(cap, v),
+              ),
+            );
           else if (cap)
             out.push(
-              isFinite(v.duration)
-                ? this.row(
-                    L('Şu anki kalite', 'Current quality'),
-                    now,
-                    this.pick(() => grabAll(cap, v)),
-                    L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
-                    whole(cap, v),
-                  )
-                : this.row(
-                    L('Yakalanan kısmı indir', 'Download captured part'),
-                    now,
-                    this.pick(() => download(cap, settings.askWhere, v)),
-                    '',
-                    captured(cap),
-                  ),
+              this.row(
+                L('Canlı yayını kaydet', 'Record live stream'),
+                now,
+                this.pick(() => recordCapture(cap, v)),
+                L('Yakalanan kısımla birlikte, sen bitirene kadar kaydeder', 'Records until you finish, including the captured part'),
+              ),
+              this.row(
+                L('Yakalanan kısmı indir', 'Download captured part'),
+                now,
+                this.pick(() => download(cap, settings.askWhere, v)),
+                '',
+                captured(cap),
+              ),
             );
           else if (rec)
             out.push(

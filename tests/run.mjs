@@ -747,11 +747,14 @@ test('yakalanan-boyut-sure', async () => {
   await p.waitForTimeout(900);
   const first = await menuRows(p);
   await shot(p, 'yakalanan');
-  assert(/^Yakalanan kısmı indir360p0:\d\d · [\d.]+ KB$/.test(first.rows[0].t), first.rows.map((x) => x.t).join('|'));
+  assert(
+    /^Canlı yayını kaydet360p$/.test(first.rows[0].t) && /^Yakalanan kısmı indir360p0:\d\d · [\d.]+ KB$/.test(first.rows[1].t),
+    first.rows.map((x) => x.t).join('|'),
+  );
   assert(first.w <= 215, `menü genişliği ${first.w}`);
   // Yakalama sürdükçe metin güncellenir, satır yeniden kurulmaz.
   const same = await p.evaluate(async () => {
-    const row = () => __vy.ui.pins.get(v).menu.querySelector('button'),
+    const row = () => __vy.ui.pins.get(v).menu.querySelectorAll('button')[1],
       a = row(),
       t = a.textContent;
     __vy.mseList[0].bytes += 5e6;
@@ -771,8 +774,50 @@ test('yakalanan-boyut-sure', async () => {
   });
   assert(before === after, `sınır dolunca süre arttı: ${before} → ${after}`);
   assert(!p.errs.length, p.errs.join());
-  return first.rows[0].t;
+  return first.rows[1].t;
 });
+// Yalnızca oynatıcıdan okunabilen canlı yayın: tek tıkla başlar, veri dosyaya aktıkça bellekten düşer.
+for (const [id, page, manual] of [
+  ['biten', 'hlsjs.html', false],
+  ['elle', 'hlsjs.html', true],
+  ['webm', 'dashjs.html', false],
+]) {
+  test(`oynatici-kaydi-${id}`, async (name) => {
+    const p = await open(page);
+    await p.setViewportSize({ width: 900, height: 700 });
+    await p.evaluate(() => Object.defineProperty(v, 'duration', { get: () => Infinity }));
+    await p.waitForFunction(() => v.readyState >= 2 && __vy.mseList.some((c) => c.bytes));
+    const b = await hoverPin(p, 'v');
+    const { f } = await grab(p, name, async (q) => {
+      await q.mouse.click(b.x + 20, b.y + 18);
+      await q.waitForFunction(() => __vy.tasks[0]?.live);
+      await q.evaluate(() => {
+        v.playbackRate = 4;
+        v.play();
+      });
+      if (manual) {
+        await q.waitForFunction(() => v.currentTime > 7);
+        await q.mouse.click(b.x + 20, b.y + 18); // ikinci tık bitirir
+      }
+      await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 30000 });
+    });
+    const left = await p.evaluate(() => {
+      const c = __vy.mseList.find((x) => x.buffers.length);
+      return { left: c.bytes, saved: __vy.tasks[0].bytes, warn: __vy.tasks[0].warn };
+    });
+    assert(left.left < left.saved / 4 && !left.warn, JSON.stringify(left));
+    if (manual) {
+      const d = +sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]).stdout;
+      assert(d > 7 && d <= 20.1, `süre ${d}`);
+      const err = sh('ffmpeg', ['-v', 'error', '-i', f, '-f', 'null', '-']).stderr.trim();
+      assert(!err, err);
+      return `${d} s`;
+    }
+    const r = verify(f);
+    assert(!r.bad.length, `${r.bad.join('; ')} | ${p.errs}`);
+    return `${r.info} ${JSON.stringify(left)}`;
+  });
+}
 // Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.
 const TR_WORDS = /[çğıöşüÇĞİÖŞÜ]|\b(Devam|Kaydet|Kapat|Geri|Ses|Duraklat|kopyala|sn)\b|%\d/;
 for (const [locale, want, other] of [

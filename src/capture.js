@@ -1,6 +1,8 @@
+import { rd32, tag4 } from './core/bytes.js';
 import { L, W } from './core/env.js';
 import { media } from './core/media-elements.js';
 import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
+import { steadySleep } from './core/timer.js';
 import { AbortedError, DrmError, fmtTime, nextId, sleep, wrap } from './core/util.js';
 import { view } from './core/view.js';
 import { makeDemuxer, sniff } from './media/index.js';
@@ -127,13 +129,17 @@ export function hookMse() {
       const sb = Reflect.apply(f, self, args);
       try {
         const cap = capOf(self),
-          rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false };
+          rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false, since: 0 };
         cap.buffers.push(rec);
         sbMap.set(sb, rec);
         sb.addEventListener('updateend', () => {
           if (!rec.kept) return; // bellek dolunca saklanmayan veri yakalanmış sayılmasın
           try {
-            for (let i = 0; i < sb.buffered.length; i++) rec.ranges = addRange(rec.ranges, sb.buffered.start(i), sb.buffered.end(i));
+            for (let i = 0; i < sb.buffered.length; i++) {
+              const a = Math.max(rec.since, sb.buffered.start(i)),
+                b = sb.buffered.end(i);
+              if (b > a) rec.ranges = addRange(rec.ranges, a, b);
+            }
           } catch {
             /* kaldırılmış tampon */
           }
@@ -225,58 +231,107 @@ async function convertible(rec) {
   }
   return true;
 }
-/** Yakalanan izleri oynatıcıya verildiği biçimde, her birini ayrı dosyaya yazar. */
-async function saveRaw(task, recs, sink, name) {
-  task.total = recs.reduce((n, r) => n + r.log.length, 0);
-  task.warn = rawWarning(recs.length);
-  for (const [i, r] of recs.entries()) {
-    const out = i ? new BlobSink() : sink;
-    for (const e of [...r.log]) {
-      await task.gate();
-      task.done++;
-      if (!e.abort) await out.write(new Uint8Array(await e.blob.arrayBuffer()));
-    }
-    const file = name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
-    await out.close(file, mimeOf(file.split('.').pop()));
-  }
+const isInit = (d) => /^(ftyp|moov)$/.test(tag4(d, 4)) || rd32(d, 0) === 0x1a45dfa3;
+/** Dosyaya yazılan veriyi bellekten düşürür; sonraki kayıtlar açılabilsin diye son başlık parçası kalır. */
+function release(cap, rec, e, data) {
+  const drops = isInit(data) ? rec.log.filter((x) => x.init) : [e];
+  if (isInit(data)) e.init = true;
+  rec.log = rec.log.filter((x) => !drops.includes(x));
+  for (const x of drops) cap.bytes -= x.blob?.size || 0;
+  if (cap.full && cap.bytes < (settings.mseLimitMB * 2 ** 20) / 2) cap.full = false;
 }
 
-export async function downloadCapture(task, cap, sink, name) {
+/**
+ * Yakalanan veriyi dosyaya yazar. `live` ise durmaz: oynatıcıya yeni gelen veriyi, kullanıcı bitirene
+ * ya da yayın kapanana dek ekler. MP4'e çevrilemeyen izler özgün biçimiyle ayrı dosyalara yazılır.
+ */
+export async function downloadCapture(task, cap, sink, name, live = false) {
   cap.busy = true;
-  try {
-    const recs = cap.buffers.filter((b) => b.log.length);
-    if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
-    for (const r of recs)
-      if (!(await convertible(r))) {
-        await saveRaw(task, recs, sink, name);
-        return;
-      }
-    const all = recs.flatMap((r, i) => r.log.map((e) => ({ r, e, i }))).sort((a, b) => a.e.n - b.e.n);
-    const w = new Mp4Writer(sink);
-    await w.begin();
-    task.total = all.length;
-    const state = new Map();
-    for (const { r, e, i } of all) {
-      await task.gate();
+  task.live = live;
+  const state = new Map(),
+    outs = new Map();
+  let w = null,
+    raw = false,
+    last = 0,
+    wrote = false;
+  const consume = async (r, e) => {
+    if (e.abort) {
+      state.get(r)?.dem.reset();
+      return;
+    }
+    const data = new Uint8Array(await e.blob.arrayBuffer());
+    if (raw) {
+      if (!outs.has(r)) outs.set(r, outs.size ? new BlobSink() : sink);
+      await outs.get(r).write(data);
+    } else {
       let s = state.get(r);
-      task.done++;
-      if (e.abort) {
-        s?.dem.reset();
-        continue;
-      }
-      const data = new Uint8Array(await e.blob.arrayBuffer());
       if (!s || s.mime !== e.mime) {
-        const type = typeOfMime(e.mime, data);
-        const dem = makeDemuxer(type);
+        const dem = makeDemuxer(typeOfMime(e.mime, data));
         if (!dem) throw new Error(L(`Desteklenmeyen akış türü: ${e.mime}`, `Unsupported stream type: ${e.mime}`));
         state.set(r, (s = { dem, mime: e.mime }));
       }
-      for (const b of s.dem.push(data)) await w.addBatch(i, b, e.off || 0);
+      s.off = e.off || 0;
+      for (const b of s.dem.push(data)) {
+        await w.addBatch(cap.buffers.indexOf(r), b, s.off);
+        wrote = true;
+      }
     }
-    for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(recs.indexOf(r), b, r.log.at(-1).off || 0);
+    if (live) {
+      task.addBytes(data.length);
+      release(cap, r, e, data);
+    }
+  };
+  try {
+    const recs = cap.buffers.filter((b) => b.log.length);
+    if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
+    for (const r of recs) if (!(await convertible(r))) raw = true;
+    if (!raw) {
+      w = new Mp4Writer(sink);
+      await w.begin();
+    }
+    const gap = L(
+      'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
+      'Part of the recording may be missing because the capture memory was full.',
+    );
+    try {
+      for (;;) {
+        const closed = cap.dead || cap.ms.deref()?.readyState !== 'open';
+        const next = cap.buffers.flatMap((r) => r.log.filter((e) => e.n > last).map((e) => ({ r, e }))).sort((a, b) => a.e.n - b.e.n);
+        if (!live) task.total = next.length;
+        else if (cap.full) task.warn = gap;
+        for (const { r, e } of next) {
+          await task.gate();
+          last = e.n;
+          await consume(r, e);
+          task.done++;
+        }
+        if (!live || task.stopped || closed) break;
+        await Promise.race([steadySleep(500), task.stopP]);
+        await task.gate();
+      }
+    } catch (e) {
+      // Uzun kayıt tek bozuk parça yüzünden kaybolmasın.
+      if (!live || !wrote || e instanceof AbortedError || e instanceof DrmError) throw e;
+      task.warn = L(
+        `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+        `Recording was cut off (${e.message}). The part recorded so far was saved.`,
+      );
+    }
+    if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+    if (raw) {
+      task.note = '';
+      task.warn ||= rawWarning(outs.size);
+      let i = 0;
+      for (const [r, out] of outs) {
+        const file = name.replace(/\.[^.]+$/, `${i++ ? `.${i}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
+        await out.close(file, mimeOf(file.split('.').pop()));
+      }
+      return;
+    }
+    for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
     const { tracks, duration } = await w.finish();
     if (tracks.some((t) => t.entries.length > 1))
-      task.warn = L(
+      task.warn ||= L(
         'Yakalama sırasında kalite değişmiş; bazı oynatıcılarda sorun olursa kaliteyi sabitleyip yeniden dene.',
         'The quality changed during capture. If the file doesn’t play well, lock the quality in the player and try again.',
       );
@@ -287,6 +342,12 @@ export async function downloadCapture(task, cap, sink, name) {
     throw e;
   } finally {
     cap.busy = false;
+    // Kaydedilip bellekten düşen bölüm "yakalanan" süreye yeniden sayılmasın.
+    if (live)
+      for (const r of cap.buffers) {
+        r.since = Math.max(0, ...r.ranges.map((x) => x[1]));
+        r.ranges = [];
+      }
   }
 }
 

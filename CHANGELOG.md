@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
 ### Added
 - The menu shows the resolution when a video has a single file or quality, and when it is recorded or captured from the player.
 - The menu shows the length and size captured so far, or the length and estimated total size when the video’s length is known.
@@ -120,7 +122,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.0
 [1.5.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.5.0
 [1.4.3]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.3
 [1.4.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.2

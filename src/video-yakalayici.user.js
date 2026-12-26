@@ -2817,6 +2817,8 @@
     play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
     chev: [[], ['M6 9.5l6 6 6-6']],
   };
+  /** Videonun gerçek çözünürlüğü; henüz yüklenmediyse boş. */
+  const resOf = (v) => (v?.videoHeight ? `${v.videoHeight}p` : '');
   const icon = (name) =>
     svgEl(
       'svg',
@@ -3421,9 +3423,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         rec = recordItems.get(v);
       const busy = [...items.values()].some((i) => !i.maybe && i.state === 'loading');
       const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
-      const now = v.videoHeight ? `${v.videoHeight}p` : '';
+      const now = resOf(v);
       if (this.view === 'more') {
-        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec].join('|'), () => [
+        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now].join('|'), () => [
           this.row(L('‹ Geri', '‹ Back'), '', go('main')),
           ...(it?.url ? this.links(it) : []),
           it &&
@@ -3438,7 +3440,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           cap &&
             this.row(
               L('Yakalanan kısmı indir', 'Download captured part'),
-              '',
+              now,
               this.pick(() => download(cap, settings.askWhere, v)),
             ),
           ...maybe.flatMap((i) => [
@@ -3474,7 +3476,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           out.push(
             this.row(
               L('Kaydı başlat', 'Start recording'),
-              L('gerçek zamanlı', 'real time'),
+              [now, L('gerçek zamanlı', 'real time')].filter(Boolean).join(' · '),
               this.pick(() => download(rec, settings.askWhere, v)),
             ),
           );
@@ -3634,7 +3636,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         i.url ? fileOf(i.url) : L('Bellekteki video', 'Video in memory'),
         i.state === 'err'
           ? L('açılamadı', 'couldn’t open')
-          : [i.frame, kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '),
+          : [i.frame, i.opts?.[0]?.h ? `${i.opts[0].h}p` : '', kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)]
+              .filter(Boolean)
+              .join(' · '),
         this.pick(() => download(i, settings.askWhere, null)),
         i.url,
       );
@@ -3710,11 +3714,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
             ]
               .filter(Boolean)
               .join(' · ')
-          : [
-              v.videoHeight ? `${v.videoHeight}p` : '',
-              it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '',
-              fmtSize(it?.size),
-            ]
+          : [resOf(v), it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '', fmtSize(it?.size)]
               .filter(Boolean)
               .join(' · '),
       );
@@ -4078,15 +4078,17 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     },
     /** Kalite satırları; aynı çözünürlük ve kodekten yalnızca en iyisi gösterilir. */
     options(it, v) {
+      const now = itemOf(v) === it ? resOf(v) : ''; // eşleşme kesin değilse başka videonun çözünürlüğünü yazma
       if (it.type === 'direct' || it.type === 'blob')
         return [
           this.row(
             L('Özgün dosya', 'Original file'),
-            [extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
+            [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
             this.pick(() => download(it, settings.askWhere, v)),
           ),
         ];
-      const best = new Set();
+      const best = new Set(),
+        single = it.opts.filter((o) => !o.audioOnly).length === 1;
       return it.opts.map((o, i) => {
         const [name, ...rest] = o.audioOnly ? [L('Yalnızca ses', 'Audio only'), 'M4A'] : o.label.split(' · ');
         const k = `${name}${rest[0]}`;
@@ -4094,7 +4096,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         best.add(k);
         return this.row(
           name,
-          it.live ? L('canlı', 'live') : rest.join(' · '),
+          // Manifest çözünürlük vermiyorsa ve tek kalite varsa oynayan görüntü odur.
+          [single && !o.audioOnly && !o.h && now, ...(it.live ? [L('canlı', 'live')] : rest)].filter(Boolean).join(' · '),
           this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)),
         );
       });

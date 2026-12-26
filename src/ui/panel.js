@@ -3,7 +3,7 @@ import { L } from '../core/env.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { itemOf, items } from '../items.js';
 import { settings } from '../settings.js';
-import { fileOf, h, icon, visibleRect } from './dom.js';
+import { fileOf, h, icon, resOf, visibleRect } from './dom.js';
 import { newVersion } from '../update.js';
 
 /**
@@ -71,7 +71,9 @@ export const panel = {
       i.url ? fileOf(i.url) : L('Bellekteki video', 'Video in memory'),
       i.state === 'err'
         ? L('açılamadı', 'couldn’t open')
-        : [i.frame, kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)].filter(Boolean).join(' · '),
+        : [i.frame, i.opts?.[0]?.h ? `${i.opts[0].h}p` : '', kind, i.duration ? fmtTime(i.duration) : fmtSize(i.size)]
+            .filter(Boolean)
+            .join(' · '),
       this.pick(() => download(i, settings.askWhere, null)),
       i.url,
     );
@@ -147,11 +149,7 @@ export const panel = {
           ]
             .filter(Boolean)
             .join(' · ')
-        : [
-            v.videoHeight ? `${v.videoHeight}p` : '',
-            it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '',
-            fmtSize(it?.size),
-          ]
+        : [resOf(v), it ? (it.type === 'direct' ? extOf(it.url).toUpperCase() : it.type.toUpperCase()) : '', fmtSize(it?.size)]
             .filter(Boolean)
             .join(' · '),
     );

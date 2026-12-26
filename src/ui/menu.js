@@ -5,7 +5,7 @@ import { DrmError } from '../core/util.js';
 import { audiosFor, fits, itemOf, items } from '../items.js';
 import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
-import { fileOf, h } from './dom.js';
+import { fileOf, h, resOf } from './dom.js';
 
 /**
  * Videonun menüsü. `ui` nesnesine katılır; `this` odur.
@@ -32,9 +32,9 @@ export const menu = {
       rec = recordItems.get(v);
     const busy = [...items.values()].some((i) => !i.maybe && i.state === 'loading');
     const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
-    const now = v.videoHeight ? `${v.videoHeight}p` : '';
+    const now = resOf(v);
     if (this.view === 'more') {
-      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec].join('|'), () => [
+      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now].join('|'), () => [
         this.row(L('‹ Geri', '‹ Back'), '', go('main')),
         ...(it?.url ? this.links(it) : []),
         it &&
@@ -49,7 +49,7 @@ export const menu = {
         cap &&
           this.row(
             L('Yakalanan kısmı indir', 'Download captured part'),
-            '',
+            now,
             this.pick(() => download(cap, settings.askWhere, v)),
           ),
         ...maybe.flatMap((i) => [
@@ -85,7 +85,7 @@ export const menu = {
         out.push(
           this.row(
             L('Kaydı başlat', 'Start recording'),
-            L('gerçek zamanlı', 'real time'),
+            [now, L('gerçek zamanlı', 'real time')].filter(Boolean).join(' · '),
             this.pick(() => download(rec, settings.askWhere, v)),
           ),
         );

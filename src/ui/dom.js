@@ -24,6 +24,8 @@ const ICONS = {
   play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
   chev: [[], ['M6 9.5l6 6 6-6']],
 };
+/** Videonun gerçek çözünürlüğü; henüz yüklenmediyse boş. */
+export const resOf = (v) => (v?.videoHeight ? `${v.videoHeight}p` : '');
 export const icon = (name) =>
   svgEl(
     'svg',

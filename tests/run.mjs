@@ -565,6 +565,29 @@ test('mini-menu-kalite', async (id) => {
   assert(!p.errs.length, p.errs.join());
   return r.info;
 });
+// Tek seçenek olduğunda da çözünürlük yazar; yalnızca ses satırında yazmaz.
+for (const [id, page, vid, want] of [
+  ['tek-dosya', 'akis.html', 'v4', /^Özgün dosya360p · MP4/],
+  ['tek-akis', 'akis.html', 'v3', /^Özgün kalite360p$/],
+  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p$/],
+  ['blob', 'blob.html', 'v', /^Özgün dosya360p · /],
+  ['kayit', 'kayit.html', 'v', /^Kaydı başlat360p · gerçek zamanlı$/],
+]) {
+  test(`cozunurluk-${id}`, async () => {
+    const p = await open(page);
+    await p.setViewportSize({ width: 900, height: 700 });
+    await p.waitForFunction((i) => document.getElementById(i).readyState >= 2, vid);
+    const b = await hoverPin(p, vid);
+    await p.mouse.click(b.x + 48, b.y + 18);
+    await p.waitForTimeout(900);
+    const m = await menuRows(p);
+    assert(want.test(m.rows[0].t), m.rows.map((x) => x.t).join('|'));
+    assert(!m.rows.some((x) => /^Yalnızca ses.*\dp/.test(x.t)), 'ses satırında çözünürlük var');
+    assert(!p.errs.length, p.errs.join());
+    await p.context().close();
+    return m.rows[0].t;
+  });
+}
 // Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.
 const TR_WORDS = /[çğıöşüÇĞİÖŞÜ]|\b(Devam|Kaydet|Kapat|Geri|Ses|Duraklat|kopyala|sn)\b|%\d/;
 for (const [locale, want, other] of [

@@ -3,7 +3,8 @@ import { HOST, L } from '../core/env.js';
 import { tasks } from '../core/tasks.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { LIMITS, clampSetting, saveSetting, setDisabled, settings } from '../settings.js';
-import { h, shellQuote } from './dom.js';
+import { itemOf } from '../items.js';
+import { h, resOf, shellQuote } from './dom.js';
 import { installUpdate, newVersion } from '../update.js';
 
 /**
@@ -55,15 +56,17 @@ export const rows = {
   },
   /** Kalite satırları; aynı çözünürlük ve kodekten yalnızca en iyisi gösterilir. */
   options(it, v) {
+    const now = itemOf(v) === it ? resOf(v) : ''; // eşleşme kesin değilse başka videonun çözünürlüğünü yazma
     if (it.type === 'direct' || it.type === 'blob')
       return [
         this.row(
           L('Özgün dosya', 'Original file'),
-          [extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
+          [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
           this.pick(() => download(it, settings.askWhere, v)),
         ),
       ];
-    const best = new Set();
+    const best = new Set(),
+      single = it.opts.filter((o) => !o.audioOnly).length === 1;
     return it.opts.map((o, i) => {
       const [name, ...rest] = o.audioOnly ? [L('Yalnızca ses', 'Audio only'), 'M4A'] : o.label.split(' · ');
       const k = `${name}${rest[0]}`;
@@ -71,7 +74,8 @@ export const rows = {
       best.add(k);
       return this.row(
         name,
-        it.live ? L('canlı', 'live') : rest.join(' · '),
+        // Manifest çözünürlük vermiyorsa ve tek kalite varsa oynayan görüntü odur.
+        [single && !o.audioOnly && !o.h && now, ...(it.live ? [L('canlı', 'live')] : rest)].filter(Boolean).join(' · '),
         this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)),
       );
     });

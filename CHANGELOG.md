@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- The menu shows the resolution when a video has a single file or quality, and when it is recorded or captured from the player.
+- Links not matched to a video show the best resolution listed in their playlist.
+
 ### Changed
 - The download button no longer appears on videos detected as DRM-protected.
 

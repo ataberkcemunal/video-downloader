@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Links not matched to a video show the best resolution listed in their playlist.
 
 ### Changed
+- While a download or recording runs, the button on the video hides when the pointer leaves it. It stays visible in embedded frames, when paused and on errors.
 - The button on the video keeps its icon at full strength; only its background is slightly transparent, and the icon and the arrow darken separately on hover.
 - The corner button is now a label with the recording time and size, or the download percentage.
 - The download button no longer appears on videos detected as DRM-protected.

@@ -4314,9 +4314,14 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           (e) => {
             if (!this.ready || !e.isTrusted) return;
             if (e.target === this.host) {
-              if (!e.relatedTarget) release(null);
+              if (e.relatedTarget) return;
+              release(null); // fare pencereden çıktı
+              if (e.type === 'pointerout' && e.pointerType === 'mouse') {
+                this.hoverEl = null;
+                this.track();
+              }
               return;
-            } // fare pencereden çıktı
+            }
             if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
             held.push([e.target, e]);
             e.stopImmediatePropagation();
@@ -4419,6 +4424,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         this.raf = 0;
         const want = new Set([this.hoverEl, this.menuFor, ...this.waiting].filter(Boolean));
         for (const t of tasks) {
+          // Süren iş köşe etiketinde görünür; düğme görüntüyü kapatmasın. Çerçevede etiket yoktur, orada kalır.
+          if (IS_TOP && t.status === 'run') continue;
           const v = t.el?.deref();
           if (v && v.localName === 'video' && this.taskOf(v)) want.add(v);
         }
@@ -5043,7 +5050,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     ui.keepHover();
     checkUpdate();
     document.addEventListener('visibilitychange', () => checkUpdate());
-    let moved = 0;
+    let moved = 0,
+      onUi = false;
     // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
     document.addEventListener(
       'pointerdown',
@@ -5055,9 +5063,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     document.addEventListener(
       'pointermove',
       (e) => {
-        const t = Date.now();
-        if (t - moved > 120) {
+        const t = Date.now(),
+          on = e.target === ui.host;
+        // Düğmeye giriş ve çıkış seyreltilmez; kaçan çıkış düğmeyi takılı bırakır.
+        if (t - moved > 120 || on !== onUi) {
           moved = t;
+          onUi = on;
           ui.hover(e);
         }
       },

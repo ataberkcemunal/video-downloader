@@ -76,7 +76,8 @@ function start() {
   ui.keepHover();
   checkUpdate();
   document.addEventListener('visibilitychange', () => checkUpdate());
-  let moved = 0;
+  let moved = 0,
+    onUi = false;
   // Dokunmatik ekranda gezinme yoktur; dokunulan videonun düğmesi gösterilir.
   document.addEventListener(
     'pointerdown',
@@ -88,9 +89,12 @@ function start() {
   document.addEventListener(
     'pointermove',
     (e) => {
-      const t = Date.now();
-      if (t - moved > 120) {
+      const t = Date.now(),
+        on = e.target === ui.host;
+      // Düğmeye giriş ve çıkış seyreltilmez; kaçan çıkış düğmeyi takılı bırakır.
+      if (t - moved > 120 || on !== onUi) {
         moved = t;
+        onUi = on;
         ui.hover(e);
       }
     },

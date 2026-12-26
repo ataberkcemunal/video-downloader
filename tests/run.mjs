@@ -1015,6 +1015,70 @@ test('dugme-uzerine-gelince', async (id) => {
   assert(more[1] < idle[1] - 15 && Math.abs(more[0] - idle[0]) < 4, note);
   return note;
 });
+// Süren işte düğme yalnızca fare videodayken görünür; duraklatma, hata ve çerçevede kalır.
+test('surerken-gizlenme', async () => {
+  const p = await open('kayit.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.waitForFunction(() => v.readyState >= 2);
+  const shown = (want, why) =>
+    p
+      .waitForFunction((w) => !!__vy.ui.pins.get(v)?.isConnected === w, want, { timeout: 2500 })
+      .catch(() => {
+        throw new Error(why);
+      });
+  const away = () => p.mouse.move(880, 690);
+  let b = await hoverPin(p, 'v');
+  await p.mouse.click(b.x + 20, b.y + 18);
+  await p.waitForFunction(() => __vy.tasks[0]?.live && __vy.tasks[0].status === 'run');
+  await away();
+  await shown(false, 'kayıt sürerken gizlenmedi');
+  await p.waitForFunction(() => !__vy.ui.dock.hidden, null, { timeout: 1000 });
+  for (const st of ['pause', 'err']) {
+    await p.evaluate((s) => {
+      __vy.tasks[0].status = s;
+      __vy.tasks[0].endedAt = Date.now();
+      __vy.ui.render();
+    }, st);
+    await shown(true, `${st} durumunda görünmüyor`);
+    await p.evaluate(() => {
+      __vy.tasks[0].status = 'run';
+      __vy.ui.render();
+    });
+    await shown(false, `${st} sonrası gizlenmedi`);
+  }
+  await p.waitForTimeout(1000);
+  b = await hoverPin(p, 'v');
+  await shown(true, 'fare dönünce çıkmadı');
+  await p.mouse.move(b.x + 20, b.y + 18);
+  await p.waitForTimeout(3300);
+  await shown(true, 'fare düğmedeyken kayboldu');
+  await p.mouse.move(b.x + 20, -20); // sekme çubuğuna çıkış
+  await shown(false, 'fare pencereden çıkınca gizlenmedi');
+  b = await hoverPin(p, 'v');
+  await p.mouse.click(b.x + 20, b.y + 18);
+  await p.waitForFunction(() => __vy.tasks[0].status === 'done', null, { timeout: 10000 });
+
+  const q = await open('bos.html');
+  await q.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.src = 'http://127.0.0.1:8801/kayit.html';
+    f.width = '700';
+    f.height = '450';
+    f.allow = 'autoplay';
+    document.body.append(f);
+  });
+  const frame = () => q.frames().find((x) => x.url().includes('127.0.0.1'));
+  await until(frame);
+  const f = frame();
+  await f.waitForFunction(() => window.v?.readyState >= 2);
+  await f.evaluate(() => {
+    __vy.ui.init();
+    __vy.ui.pinClick(v);
+  });
+  await f.waitForFunction(() => __vy.tasks[0]?.status === 'run' && !__vy.ui.waiting.size);
+  await q.waitForTimeout(700);
+  assert(await f.evaluate(() => !__vy.ui.hoverEl && !!__vy.ui.pins.get(v)?.isConnected), 'çerçevede düğme kayboldu');
+});
 test('kose-etiketi', async () => {
   const p = await open('coklu.html');
   await p.setViewportSize({ width: 900, height: 620 });

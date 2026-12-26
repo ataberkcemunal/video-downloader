@@ -1,5 +1,5 @@
 import { isDrm, quickDownload } from '../actions.js';
-import { L, W } from '../core/env.js';
+import { IS_TOP, L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
@@ -47,9 +47,14 @@ export const pin = {
         (e) => {
           if (!this.ready || !e.isTrusted) return;
           if (e.target === this.host) {
-            if (!e.relatedTarget) release(null);
+            if (e.relatedTarget) return;
+            release(null); // fare pencereden çıktı
+            if (e.type === 'pointerout' && e.pointerType === 'mouse') {
+              this.hoverEl = null;
+              this.track();
+            }
             return;
-          } // fare pencereden çıktı
+          }
           if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
           held.push([e.target, e]);
           e.stopImmediatePropagation();
@@ -152,6 +157,8 @@ export const pin = {
       this.raf = 0;
       const want = new Set([this.hoverEl, this.menuFor, ...this.waiting].filter(Boolean));
       for (const t of tasks) {
+        // Süren iş köşe etiketinde görünür; düğme görüntüyü kapatmasın. Çerçevede etiket yoktur, orada kalır.
+        if (IS_TOP && t.status === 'run') continue;
         const v = t.el?.deref();
         if (v && v.localName === 'video' && this.taskOf(v)) want.add(v);
       }

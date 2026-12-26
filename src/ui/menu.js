@@ -1,11 +1,17 @@
 import { download, grabAll } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
-import { DrmError } from '../core/util.js';
+import { DrmError, fmtSize, fmtTime } from '../core/util.js';
 import { audiosFor, fits, itemOf, items } from '../items.js';
 import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
 import { fileOf, h, resOf } from './dom.js';
+
+const join = (...x) => x.filter(Boolean).join(' · ');
+/** Şu ana kadar yakalanan süre ve boyut; canlıda toplam bilinemez. */
+const captured = (cap) => () => join(cap.seconds() >= 1 && fmtTime(cap.seconds()), fmtSize(cap.bytes));
+/** Videonun tamamı: süre ve yakalanan kısımdan kestirilen boyut */
+const whole = (cap, v) => () => join(fmtTime(v.duration), cap.seconds() >= 1 && `~${fmtSize((cap.bytes / cap.seconds()) * v.duration)}`);
 
 /**
  * Videonun menüsü. `ui` nesnesine katılır; `this` odur.
@@ -34,7 +40,7 @@ export const menu = {
     const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
     const now = resOf(v);
     if (this.view === 'more') {
-      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now].join('|'), () => [
+      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration)].join('|'), () => [
         this.row(L('‹ Geri', '‹ Back'), '', go('main')),
         ...(it?.url ? this.links(it) : []),
         it &&
@@ -45,12 +51,15 @@ export const menu = {
             now,
             this.pick(() => grabAll(cap, v)),
             L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
+            whole(cap, v),
           ),
         cap &&
           this.row(
             L('Yakalanan kısmı indir', 'Download captured part'),
             now,
             this.pick(() => download(cap, settings.askWhere, v)),
+            '',
+            captured(cap),
           ),
         ...maybe.flatMap((i) => [
           this.note(L(`Bu videoya ait olabilir: ${fileOf(i.url)}`, `Might belong to this video: ${fileOf(i.url)}`)),
@@ -58,73 +67,82 @@ export const menu = {
         ]),
         this.row(L('Ayarlar', 'Settings'), '›', go('set')),
       ]);
+      this.refresh(el);
       return;
     }
     const auds = it?.opts ? audiosFor(it) : [];
-    this.fill(el, ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now].join('|'), () => {
-      const out = [];
-      if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
-      else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
-      else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
-      else if (cap)
-        out.push(
-          isFinite(v.duration)
-            ? this.row(
-                L('Şu anki kalite', 'Current quality'),
-                now,
-                this.pick(() => grabAll(cap, v)),
-                L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
-              )
-            : this.row(
-                L('Yakalanan kısmı indir', 'Download captured part'),
-                now,
-                this.pick(() => download(cap, settings.askWhere, v)),
+    this.fill(
+      el,
+      ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration)].join('|'),
+      () => {
+        const out = [];
+        if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
+        else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
+        else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
+        else if (cap)
+          out.push(
+            isFinite(v.duration)
+              ? this.row(
+                  L('Şu anki kalite', 'Current quality'),
+                  now,
+                  this.pick(() => grabAll(cap, v)),
+                  L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
+                  whole(cap, v),
+                )
+              : this.row(
+                  L('Yakalanan kısmı indir', 'Download captured part'),
+                  now,
+                  this.pick(() => download(cap, settings.askWhere, v)),
+                  '',
+                  captured(cap),
+                ),
+          );
+        else if (rec)
+          out.push(
+            this.row(
+              L('Kaydı başlat', 'Start recording'),
+              join(now, L('gerçek zamanlı', 'real time')),
+              this.pick(() => download(rec, settings.askWhere, v)),
+            ),
+          );
+        else
+          out.push(
+            this.note(
+              L(
+                'Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.',
+                'The video hasn’t loaded yet. Play it to see the options here.',
               ),
-        );
-      else if (rec)
-        out.push(
-          this.row(
-            L('Kaydı başlat', 'Start recording'),
-            [now, L('gerçek zamanlı', 'real time')].filter(Boolean).join(' · '),
-            this.pick(() => download(rec, settings.askWhere, v)),
-          ),
-        );
-      else
-        out.push(
-          this.note(
-            L(
-              'Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.',
-              'The video hasn’t loaded yet. Play it to see the options here.',
             ),
-          ),
-        );
-      if (auds.length > 1)
-        out.push(
-          h(
-            'div',
-            { className: 'i' },
+          );
+        if (auds.length > 1)
+          out.push(
             h(
-              'select',
-              {
-                'aria-label': L('Ses izi', 'Audio track'),
-                onchange: (e) => {
-                  it.aud = +e.target.value;
+              'div',
+              { className: 'i' },
+              h(
+                'select',
+                {
+                  'aria-label': L('Ses izi', 'Audio track'),
+                  onchange: (e) => {
+                    it.aud = +e.target.value;
+                  },
                 },
-              },
-              auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
+                auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
+              ),
             ),
+          );
+        out.push(
+          h('hr', {}),
+          this.check(
+            'askWhere',
+            L('Kayıt yerini sor', 'Ask where to save'),
+            L('Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir', 'Writes straight to disk. Recommended for videos over 1–2 GB'),
           ),
+          this.row(L('Diğer', 'More'), '›', go('more')),
         );
-      out.push(
-        h('hr', {}),
-        this.check(
-          'askWhere',
-          L('Kayıt yerini sor', 'Ask where to save'),
-          L('Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir', 'Writes straight to disk. Recommended for videos over 1–2 GB'),
-        ),
-        this.row(L('Diğer', 'More'), '›', go('more')),
-      );
-      return out;
-    });
+        return out;
+      },
+    );
+    this.refresh(el);
   },
 };

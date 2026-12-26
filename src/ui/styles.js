@@ -50,6 +50,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
 .i small{white-space:nowrap}
+.i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
 label.i{cursor:pointer;align-items:center}
 .n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}

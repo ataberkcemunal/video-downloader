@@ -127,10 +127,11 @@ export function hookMse() {
       const sb = Reflect.apply(f, self, args);
       try {
         const cap = capOf(self),
-          rec = { cap, mime: String(args[0]), log: [], ranges: [] };
+          rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false };
         cap.buffers.push(rec);
         sbMap.set(sb, rec);
         sb.addEventListener('updateend', () => {
+          if (!rec.kept) return; // bellek dolunca saklanmayan veri yakalanmış sayılmasın
           try {
             for (let i = 0; i < sb.buffered.length; i++) rec.ranges = addRange(rec.ranges, sb.buffered.start(i), sb.buffered.end(i));
           } catch {
@@ -149,7 +150,8 @@ export function hookMse() {
     const out = Reflect.apply(f, self, args);
     try {
       const rec = sbMap.get(self);
-      if (rec && !rec.cap.full && !rec.cap.dead && !rec.cap.drm) {
+      if (rec) rec.kept = !rec.cap.full && !rec.cap.dead && !rec.cap.drm;
+      if (rec?.kept) {
         const blob = new Blob([args[0]]);
         const first = !rec.cap.bytes;
         rec.log.push({ n: nextId(), blob, off: self.mode === 'sequence' ? 0 : self.timestampOffset, mime: rec.mime });

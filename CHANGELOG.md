@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - The menu shows the resolution when a video has a single file or quality, and when it is recorded or captured from the player.
+- The menu shows the length and size captured so far, or the length and estimated total size when the video’s length is known.
 - Links not matched to a video show the best resolution listed in their playlist.
 
 ### Changed

@@ -1554,10 +1554,11 @@
         const sb = Reflect.apply(f, self, args);
         try {
           const cap = capOf(self),
-            rec = { cap, mime: String(args[0]), log: [], ranges: [] };
+            rec = { cap, mime: String(args[0]), log: [], ranges: [], kept: false };
           cap.buffers.push(rec);
           sbMap.set(sb, rec);
           sb.addEventListener('updateend', () => {
+            if (!rec.kept) return; // bellek dolunca saklanmayan veri yakalanmış sayılmasın
             try {
               for (let i = 0; i < sb.buffered.length; i++) rec.ranges = addRange(rec.ranges, sb.buffered.start(i), sb.buffered.end(i));
             } catch {
@@ -1576,7 +1577,8 @@
       const out = Reflect.apply(f, self, args);
       try {
         const rec = sbMap.get(self);
-        if (rec && !rec.cap.full && !rec.cap.dead && !rec.cap.drm) {
+        if (rec) rec.kept = !rec.cap.full && !rec.cap.dead && !rec.cap.drm;
+        if (rec?.kept) {
           const blob = new Blob([args[0]]);
           const first = !rec.cap.bytes;
           rec.log.push({ n: nextId(), blob, off: self.mode === 'sequence' ? 0 : self.timestampOffset, mime: rec.mime });
@@ -2951,6 +2953,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
 .i small{white-space:nowrap}
+.i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
 label.i{cursor:pointer;align-items:center}
 .n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}
@@ -3398,6 +3401,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     return view.toast(L('Video henüz yüklenmedi. Oynatıp yeniden dene.', 'The video hasn’t loaded yet. Play it and try again.'));
   }
 
+  const join = (...x) => x.filter(Boolean).join(' · ');
+  /** Şu ana kadar yakalanan süre ve boyut; canlıda toplam bilinemez. */
+  const captured = (cap) => () => join(cap.seconds() >= 1 && fmtTime(cap.seconds()), fmtSize(cap.bytes));
+  /** Videonun tamamı: süre ve yakalanan kısımdan kestirilen boyut */
+  const whole = (cap, v) => () => join(fmtTime(v.duration), cap.seconds() >= 1 && `~${fmtSize((cap.bytes / cap.seconds()) * v.duration)}`);
+
   /**
    * Videonun menüsü. `ui` nesnesine katılır; `this` odur.
    * @type {Record<string, any>}
@@ -3425,7 +3434,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
       const now = resOf(v);
       if (this.view === 'more') {
-        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now].join('|'), () => [
+        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration)].join('|'), () => [
           this.row(L('‹ Geri', '‹ Back'), '', go('main')),
           ...(it?.url ? this.links(it) : []),
           it &&
@@ -3436,12 +3445,15 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
               now,
               this.pick(() => grabAll(cap, v)),
               L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
+              whole(cap, v),
             ),
           cap &&
             this.row(
               L('Yakalanan kısmı indir', 'Download captured part'),
               now,
               this.pick(() => download(cap, settings.askWhere, v)),
+              '',
+              captured(cap),
             ),
           ...maybe.flatMap((i) => [
             this.note(L(`Bu videoya ait olabilir: ${fileOf(i.url)}`, `Might belong to this video: ${fileOf(i.url)}`)),
@@ -3449,74 +3461,83 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           ]),
           this.row(L('Ayarlar', 'Settings'), '›', go('set')),
         ]);
+        this.refresh(el);
         return;
       }
       const auds = it?.opts ? audiosFor(it) : [];
-      this.fill(el, ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now].join('|'), () => {
-        const out = [];
-        if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
-        else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
-        else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
-        else if (cap)
-          out.push(
-            isFinite(v.duration)
-              ? this.row(
-                  L('Şu anki kalite', 'Current quality'),
-                  now,
-                  this.pick(() => grabAll(cap, v)),
-                  L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
-                )
-              : this.row(
-                  L('Yakalanan kısmı indir', 'Download captured part'),
-                  now,
-                  this.pick(() => download(cap, settings.askWhere, v)),
+      this.fill(
+        el,
+        ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration)].join('|'),
+        () => {
+          const out = [];
+          if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
+          else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
+          else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
+          else if (cap)
+            out.push(
+              isFinite(v.duration)
+                ? this.row(
+                    L('Şu anki kalite', 'Current quality'),
+                    now,
+                    this.pick(() => grabAll(cap, v)),
+                    L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
+                    whole(cap, v),
+                  )
+                : this.row(
+                    L('Yakalanan kısmı indir', 'Download captured part'),
+                    now,
+                    this.pick(() => download(cap, settings.askWhere, v)),
+                    '',
+                    captured(cap),
+                  ),
+            );
+          else if (rec)
+            out.push(
+              this.row(
+                L('Kaydı başlat', 'Start recording'),
+                join(now, L('gerçek zamanlı', 'real time')),
+                this.pick(() => download(rec, settings.askWhere, v)),
+              ),
+            );
+          else
+            out.push(
+              this.note(
+                L(
+                  'Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.',
+                  'The video hasn’t loaded yet. Play it to see the options here.',
                 ),
-          );
-        else if (rec)
-          out.push(
-            this.row(
-              L('Kaydı başlat', 'Start recording'),
-              [now, L('gerçek zamanlı', 'real time')].filter(Boolean).join(' · '),
-              this.pick(() => download(rec, settings.askWhere, v)),
-            ),
-          );
-        else
-          out.push(
-            this.note(
-              L(
-                'Video henüz yüklenmedi. Oynatınca seçenekler burada çıkar.',
-                'The video hasn’t loaded yet. Play it to see the options here.',
               ),
-            ),
-          );
-        if (auds.length > 1)
-          out.push(
-            h(
-              'div',
-              { className: 'i' },
+            );
+          if (auds.length > 1)
+            out.push(
               h(
-                'select',
-                {
-                  'aria-label': L('Ses izi', 'Audio track'),
-                  onchange: (e) => {
-                    it.aud = +e.target.value;
+                'div',
+                { className: 'i' },
+                h(
+                  'select',
+                  {
+                    'aria-label': L('Ses izi', 'Audio track'),
+                    onchange: (e) => {
+                      it.aud = +e.target.value;
+                    },
                   },
-                },
-                auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
+                  auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
+                ),
               ),
+            );
+          out.push(
+            h('hr', {}),
+            this.check(
+              'askWhere',
+              L('Kayıt yerini sor', 'Ask where to save'),
+              L('Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir', 'Writes straight to disk. Recommended for videos over 1–2 GB'),
             ),
+            this.row(L('Diğer', 'More'), '›', go('more')),
           );
-        out.push(
-          h('hr', {}),
-          this.check(
-            'askWhere',
-            L('Kayıt yerini sor', 'Ask where to save'),
-            L('Doğrudan diske yazar; 1–2 GB üstü videolar için önerilir', 'Writes straight to disk. Recommended for videos over 1–2 GB'),
-          ),
-          this.row(L('Diğer', 'More'), '›', go('more')),
-        );
-        return out;
-      });
+          return out;
+        },
+      );
+      this.refresh(el);
     },
   };
 
@@ -4034,8 +4055,17 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
    * @type {Record<string, any>}
    */
   const rows = {
-    row(label, sub, onclick, title) {
-      return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''));
+    /** `detail` işlevi alt satırın metnini verir; metin satır yeniden kurulmadan `refresh` ile tazelenir. */
+    row(label, sub, onclick, title, detail) {
+      const more = detail && h('small', { className: 'd' });
+      if (more) more.detail = detail;
+      return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''), more);
+    },
+    refresh(el) {
+      for (const d of el.querySelectorAll('.d')) {
+        const x = d.detail();
+        if (d.textContent !== x) d.textContent = x;
+      }
     },
     note(text, bad) {
       return h('div', { className: bad ? 'n bad' : 'n' }, text);

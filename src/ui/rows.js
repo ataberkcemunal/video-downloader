@@ -12,8 +12,17 @@ import { installUpdate, newVersion } from '../update.js';
  * @type {Record<string, any>}
  */
 export const rows = {
-  row(label, sub, onclick, title) {
-    return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''));
+  /** `detail` işlevi alt satırın metnini verir; metin satır yeniden kurulmadan `refresh` ile tazelenir. */
+  row(label, sub, onclick, title, detail) {
+    const more = detail && h('small', { className: 'd' });
+    if (more) more.detail = detail;
+    return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''), more);
+  },
+  refresh(el) {
+    for (const d of el.querySelectorAll('.d')) {
+      const x = d.detail();
+      if (d.textContent !== x) d.textContent = x;
+    }
   },
   note(text, bad) {
     return h('div', { className: bad ? 'n bad' : 'n' }, text);

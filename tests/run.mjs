@@ -569,7 +569,7 @@ test('mini-menu-kalite', async (id) => {
 for (const [id, page, vid, want] of [
   ['tek-dosya', 'akis.html', 'v4', /^Özgün dosya360p · MP4/],
   ['tek-akis', 'akis.html', 'v3', /^Özgün kalite360p$/],
-  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p$/],
+  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p0:20 · ~[\d.]+ KB$/],
   ['blob', 'blob.html', 'v', /^Özgün dosya360p · /],
   ['kayit', 'kayit.html', 'v', /^Kaydı başlat360p · gerçek zamanlı$/],
 ]) {
@@ -588,6 +588,42 @@ for (const [id, page, vid, want] of [
     return m.rows[0].t;
   });
 }
+test('yakalanan-boyut-sure', async () => {
+  const p = await open('hlsjs.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.evaluate(() => Object.defineProperty(v, 'duration', { get: () => Infinity }));
+  await p.waitForFunction(() => v.readyState >= 2 && __vy.mseList[0]?.seconds() >= 1);
+  const b = await hoverPin(p, 'v');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  await p.waitForTimeout(900);
+  const first = await menuRows(p);
+  await shot(p, 'yakalanan');
+  assert(/^Yakalanan kısmı indir360p0:\d\d · [\d.]+ KB$/.test(first.rows[0].t), first.rows.map((x) => x.t).join('|'));
+  assert(first.w <= 215, `menü genişliği ${first.w}`);
+  // Yakalama sürdükçe metin güncellenir, satır yeniden kurulmaz.
+  const same = await p.evaluate(async () => {
+    const row = () => __vy.ui.pins.get(v).menu.querySelector('button'),
+      a = row(),
+      t = a.textContent;
+    __vy.mseList[0].bytes += 5e6;
+    await new Promise((r) => setTimeout(r, 700));
+    return a === row() && t !== a.textContent && / MB$/.test(a.textContent);
+  });
+  assert(same, 'boyut güncellenmedi ya da satır yeniden kuruldu');
+  // Sınır dolunca saklanmayan veri süreye eklenmez.
+  const [before, after] = await p.evaluate(async () => {
+    const c = __vy.mseList[0];
+    c.full = true;
+    await new Promise((r) => setTimeout(r, 300));
+    const s = c.seconds();
+    v.currentTime = 12;
+    await new Promise((r) => setTimeout(r, 1500));
+    return [s, c.seconds()];
+  });
+  assert(before === after, `sınır dolunca süre arttı: ${before} → ${after}`);
+  assert(!p.errs.length, p.errs.join());
+  return first.rows[0].t;
+});
 // Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.
 const TR_WORDS = /[çğıöşüÇĞİÖŞÜ]|\b(Devam|Kaydet|Kapat|Geri|Ses|Duraklat|kopyala|sn)\b|%\d/;
 for (const [locale, want, other] of [

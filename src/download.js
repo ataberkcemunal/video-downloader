@@ -1,5 +1,6 @@
 import { cat, u64, zeros } from './core/bytes.js';
 import { L, aes } from './core/env.js';
+import { watchIdle } from './core/idle.js';
 import { armRescue } from './core/rescue.js';
 import { getText, probe, request } from './core/net.js';
 import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
@@ -127,7 +128,15 @@ export async function downloadStreams(task, sources, sink, name, referer) {
   }
   task.total = sources.reduce((n, s) => n + s.segs.length, 0);
   const anyLive = sources.some((s) => s.live);
-  if (anyLive) task.live = true;
+  let newest = null;
+  if (anyLive) {
+    task.live = true;
+    watchIdle(
+      task,
+      () => newest,
+      () => sources.forEach((s) => (s.live = false)),
+    );
+  }
 
   const merged = () => sources.flatMap((src) => src.segs.map((seg) => ({ src, seg }))).sort((a, b) => a.seg.time - b.seg.time);
   let lost = 0;
@@ -157,12 +166,13 @@ export async function downloadStreams(task, sources, sink, name, referer) {
           if (seg.seq <= l.seq) continue;
           seg.grp = l.grp + jump;
           seg.time = l.time + l.dur;
-          s.segs.push((s.lastSeg = seg));
+          s.segs.push((s.lastSeg = newest = seg));
         }
         if (!pl.live) s.live = false;
       }
       yield* merged();
     }
+    if (anyLive && !task.stopped) task.cut = true;
   }
 
   if (raw) {
@@ -358,14 +368,16 @@ export async function downloadLive(task, url, sink, name, referer, ctype) {
     else if (!w) await start(chunk, false);
     else for (const b of dem.push(chunk)) await w.addBatch('v', b);
   };
+  watchIdle(task, () => task.bytes, stop);
   try {
     const r = await request(url, { referer, long: true, stream: true, signal: ac.signal, onBytes: (n) => task.addBytes(n), onChunk: feed });
     if (r.data?.length) await feed(r.data);
+    task.cut = !task.stopped;
   } catch (e) {
     if (task.signal.aborted) throw new AbortedError();
-    if (e instanceof DrmError || !size) throw task.stopped ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
+    if (e instanceof DrmError || !size) throw task.stopped || task.cut ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
     // Kopan yayında o ana kadar gelen kaybolmasın.
-    if (!task.stopped)
+    if (!task.stopped && !task.cut)
       task.warn = L(
         `Yayın yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
         `The stream was cut off (${e.message}). The part received so far was saved.`,

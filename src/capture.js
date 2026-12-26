@@ -1,5 +1,6 @@
 import { rd32, tag4 } from './core/bytes.js';
 import { L, W } from './core/env.js';
+import { watchIdle } from './core/idle.js';
 import { armRescue } from './core/rescue.js';
 import { media } from './core/media-elements.js';
 import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
@@ -301,9 +302,19 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
       'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
       'Part of the recording may be missing because the capture memory was full.',
     );
+    let idle = false;
+    if (live)
+      watchIdle(
+        task,
+        () => last,
+        () => {
+          idle = true;
+        },
+        cap.video(),
+      );
     try {
       for (;;) {
-        const closed = cap.dead || cap.ms.deref()?.readyState !== 'open';
+        const closed = idle || cap.dead || cap.ms.deref()?.readyState !== 'open';
         const next = cap.buffers.flatMap((r) => r.log.filter((e) => e.n > last).map((e) => ({ r, e }))).sort((a, b) => a.e.n - b.e.n);
         if (!live) task.total = next.length;
         else if (cap.full) task.warn = gap;
@@ -313,6 +324,7 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
           await consume(r, e);
           task.done++;
         }
+        if (live && closed && !task.stopped) task.cut = true;
         if (!live || task.stopped || closed) break;
         await Promise.race([steadySleep(500), task.stopP]);
         await task.gate();
@@ -438,8 +450,16 @@ export async function recordElement(task, v, sink, name, mime) {
   task.live = true;
   armRescue(task, sink, () => sink.saveCopy(name));
   rec.start(1000);
-  v.addEventListener('ended', () => task.finishEarly(), { once: true });
+  const cut = () => {
+    if (task.stopped) return;
+    task.cut = true;
+    task.finishEarly();
+  };
+  for (const ev of ['ended', 'emptied']) v.addEventListener(ev, cut, { once: true });
+  ended.then(cut);
+  watchIdle(task, () => v.currentTime, cut, v);
   await Promise.race([task.stopP, ended]);
+  for (const ev of ['ended', 'emptied']) v.removeEventListener(ev, cut);
   if (rec.state !== 'inactive') rec.stop();
   await ended;
   if (!own) stream.getTracks().forEach((t) => t.stop());

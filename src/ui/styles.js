@@ -22,6 +22,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .go .ring circle:last-child{transition:stroke-dashoffset .3s}
 .busy .go>svg:first-child{width:14px;height:14px}
 .spin .ring{animation:s 1s linear infinite}
+.rec .go svg:first-child{stroke:var(--err)}.rec .go svg:first-child path:last-child{fill:var(--err)}
 .ok .go{color:var(--ac)}.bad .go{color:var(--err)}
 @keyframes s{to{transform:rotate(270deg)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}

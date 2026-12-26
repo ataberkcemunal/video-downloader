@@ -89,6 +89,6 @@ export function parseM3U8(text, base) {
       }
     }
   }
-  if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.bw - a.bw), audios, drm };
+  if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw), audios, drm };
   return { master: false, segs, live, target, drm, duration: time };
 }

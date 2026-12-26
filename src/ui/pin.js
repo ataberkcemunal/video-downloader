@@ -3,7 +3,7 @@ import { L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
-import { items, resolveItem } from '../items.js';
+import { isLiveVideo, items, resolveItem } from '../items.js';
 import { scanDom } from '../scan.js';
 import { coverBottom, frameZoom, h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
 
@@ -220,11 +220,22 @@ export const pin = {
   /** Düğmenin durumunu çizer; aynı işlev panel kartında da kullanılır. */
   paintGo(b, v, base) {
     const t = this.taskOf(v);
-    const st = !t ? (this.waiting.has(v) ? 'wait' : 'idle') : t.status === 'run' ? (t.live ? 'live' : 'run') : t.status;
+    const st = !t
+      ? this.waiting.has(v)
+        ? 'wait'
+        : isLiveVideo(v)
+          ? 'rec'
+          : 'idle'
+      : t.status === 'run'
+        ? t.live
+          ? 'live'
+          : 'run'
+        : t.status;
     if (b._st !== st) {
       b._st = st;
       const [cls, ic, tip] = {
         idle: ['idle', 'down', L('Videoyu indir', 'Download video')],
+        rec: ['idle rec', 'rec', L('Canlı yayını kaydet', 'Record live stream')],
         wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
         run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
         live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],

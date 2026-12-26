@@ -578,6 +578,8 @@
     /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
     live = false;
     stopped = false;
+    /** Kullanıcı bitirmeden yayın kesildi; kayıt kendiliğinden tamamlandı. */
+    cut = false;
     started = Date.now();
     endedAt = 0;
     ac = new AbortController();
@@ -792,40 +794,6 @@
       );
   }
 
-  /** Zayıf başvurulu küme: sayfanın bıraktığı öğeler bellekte tutulmaz. */
-  class WeakRefSet {
-    constructor() {
-      this.refs = new Set();
-      this.known = new WeakSet();
-    }
-    add(x) {
-      if (!this.known.has(x)) {
-        this.known.add(x);
-        this.refs.add(new WeakRef(x));
-      }
-    }
-    values() {
-      const out = [];
-      for (const ref of this.refs) {
-        const x = ref.deref();
-        if (x) out.push(x);
-        else this.refs.delete(ref);
-      }
-      return out;
-    }
-  }
-  const shadowRoots = new WeakRefSet();
-  const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
-  /** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
-  const encrypted = new WeakSet();
-  const media = () => [
-    ...new Set(
-      [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]
-        .flatMap((r) => [...r.querySelectorAll('video,audio')])
-        .concat(extraMedia.values()),
-    ),
-  ];
-
   let worker = null,
     seq = 0;
   const waiting = new Map();
@@ -859,6 +827,62 @@
     });
     return Promise.race([tick, sleep(ms)]).finally(() => waiting.delete(id));
   }
+
+  /** Yeni veri gelmeden bu kadar beklenir (ms); sonra yayın bitmiş sayılır. */
+  const IDLE = { shown: 30000, hidden: 180000, paused: 300000 };
+  /** Gizli sekmede oynatıcı yavaşlar, duraklatılmış videoda yükleme durur: ikisinde daha uzun beklenir. */
+  const idleLimit = (v) => (v?.paused ? IDLE.paused : document.hidden ? IDLE.hidden : IDLE.shown);
+  /** `mark()` değeri sınır süresince değişmezse `onIdle` çağrılır; duraklatılan görevde süre işlemez. */
+  async function watchIdle(task, mark, onIdle, v) {
+    let last = mark(),
+      at = Date.now();
+    while (task.active && !task.stopped) {
+      await Promise.race([steadySleep(Math.min(2000, IDLE.shown / 4)), task.stopP]);
+      const now = mark();
+      if (now !== last || task.status === 'pause') {
+        last = now;
+        at = Date.now();
+      } else if (task.active && !task.stopped && Date.now() - at > idleLimit(v)) {
+        task.cut = true;
+        onIdle();
+        return;
+      }
+    }
+  }
+
+  /** Zayıf başvurulu küme: sayfanın bıraktığı öğeler bellekte tutulmaz. */
+  class WeakRefSet {
+    constructor() {
+      this.refs = new Set();
+      this.known = new WeakSet();
+    }
+    add(x) {
+      if (!this.known.has(x)) {
+        this.known.add(x);
+        this.refs.add(new WeakRef(x));
+      }
+    }
+    values() {
+      const out = [];
+      for (const ref of this.refs) {
+        const x = ref.deref();
+        if (x) out.push(x);
+        else this.refs.delete(ref);
+      }
+      return out;
+    }
+  }
+  const shadowRoots = new WeakRefSet();
+  const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
+  /** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
+  const encrypted = new WeakSet();
+  const media = () => [
+    ...new Set(
+      [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]
+        .flatMap((r) => [...r.querySelectorAll('video,audio')])
+        .concat(extraMedia.values()),
+    ),
+  ];
 
   // Örnek: { t: dts, d: süre, c: cts farkı, s: boyut, k: anahtar kare, o: dosya konumu, e: tanım no }
   class Mp4Writer {
@@ -2300,9 +2324,19 @@
         'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
         'Part of the recording may be missing because the capture memory was full.',
       );
+      let idle = false;
+      if (live)
+        watchIdle(
+          task,
+          () => last,
+          () => {
+            idle = true;
+          },
+          cap.video(),
+        );
       try {
         for (;;) {
-          const closed = cap.dead || cap.ms.deref()?.readyState !== 'open';
+          const closed = idle || cap.dead || cap.ms.deref()?.readyState !== 'open';
           const next = cap.buffers.flatMap((r) => r.log.filter((e) => e.n > last).map((e) => ({ r, e }))).sort((a, b) => a.e.n - b.e.n);
           if (!live) task.total = next.length;
           else if (cap.full) task.warn = gap;
@@ -2312,6 +2346,7 @@
             await consume(r, e);
             task.done++;
           }
+          if (live && closed && !task.stopped) task.cut = true;
           if (!live || task.stopped || closed) break;
           await Promise.race([steadySleep(500), task.stopP]);
           await task.gate();
@@ -2437,8 +2472,16 @@
     task.live = true;
     armRescue(task, sink, () => sink.saveCopy(name));
     rec.start(1000);
-    v.addEventListener('ended', () => task.finishEarly(), { once: true });
+    const cut = () => {
+      if (task.stopped) return;
+      task.cut = true;
+      task.finishEarly();
+    };
+    for (const ev of ['ended', 'emptied']) v.addEventListener(ev, cut, { once: true });
+    ended.then(cut);
+    watchIdle(task, () => v.currentTime, cut, v);
     await Promise.race([task.stopP, ended]);
+    for (const ev of ['ended', 'emptied']) v.removeEventListener(ev, cut);
     if (rec.state !== 'inactive') rec.stop();
     await ended;
     if (!own) stream.getTracks().forEach((t) => t.stop());
@@ -2597,7 +2640,7 @@
         }
       }
     }
-    if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.bw - a.bw), audios, drm };
+    if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw), audios, drm };
     return { master: false, segs, live, target, drm, duration: time };
   }
 
@@ -2624,6 +2667,11 @@
     const iso = (s) => {
       const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
       return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null;
+    };
+    /** "60" ya da "60000/1001" */
+    const rate = (s) => {
+      const [a, b = 1] = s.split('/').map(Number);
+      return a / b || 0;
     };
     const baseOf = (el, b) => {
       const k = kids(el, 'BaseURL')[0];
@@ -2666,6 +2714,7 @@
               bw: +at('bandwidth') || 0,
               w: +at('width') || 0,
               h: +at('height') || 0,
+              fps: rate(at('frameRate')),
               codecs: at('codecs'),
               lang: at('lang'),
               segs: [],
@@ -2768,7 +2817,7 @@
     const pick = (k) =>
       periods[0]
         .filter((r) => r.kind === k)
-        .sort((a, b) => b.h - a.h || b.bw - a.bw)
+        .sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw)
         .map(join);
     return { videos: pick('video'), audios: pick('audio'), live, drm, duration: total ?? clock };
   }
@@ -2892,6 +2941,8 @@
   /** Doğrudan adres, boyutu bildirilmeyen bir medya yayını mı? */
   const isLive = (it) =>
     it.type === 'direct' && it.state === 'ok' && !it.size && /^(video|audio)\/|\/ogg$|octet-stream/.test(it.ctype || '');
+  /** Sonu belli olmayan video: indirilmez, kaydedilir. Boyutu bilinen dosyanın yalnızca süre bilgisi eksiktir. */
+  const isLiveVideo = (v) => v.duration === Infinity && !itemOf(v)?.size;
   /** Seçili kalite için kullanılabilir ses izleri */
   const audiosFor = (it) => {
     if (it.mpd) return it.audios;
@@ -3124,6 +3175,7 @@
     ok: [[], ['M5 12.8l4.6 4.6L19.2 7.4']],
     bad: [[], ['M12 5.5v8.2', 'M12 18.2v.01']],
     stop: [[], ['M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z']],
+    rec: [[], ['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', 'M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6z']],
     play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
     chev: [[], ['M6 9.5l6 6 6-6']],
   };
@@ -3233,6 +3285,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .go .ring circle:last-child{transition:stroke-dashoffset .3s}
 .busy .go>svg:first-child{width:14px;height:14px}
 .spin .ring{animation:s 1s linear infinite}
+.rec .go svg:first-child{stroke:var(--err)}.rec .go svg:first-child path:last-child{fill:var(--err)}
 .ok .go{color:var(--ac)}.bad .go{color:var(--err)}
 @keyframes s{to{transform:rotate(270deg)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}
@@ -3393,7 +3446,15 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
     task.total = sources.reduce((n, s) => n + s.segs.length, 0);
     const anyLive = sources.some((s) => s.live);
-    if (anyLive) task.live = true;
+    let newest = null;
+    if (anyLive) {
+      task.live = true;
+      watchIdle(
+        task,
+        () => newest,
+        () => sources.forEach((s) => (s.live = false)),
+      );
+    }
 
     const merged = () => sources.flatMap((src) => src.segs.map((seg) => ({ src, seg }))).sort((a, b) => a.seg.time - b.seg.time);
     let lost = 0;
@@ -3423,12 +3484,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
             if (seg.seq <= l.seq) continue;
             seg.grp = l.grp + jump;
             seg.time = l.time + l.dur;
-            s.segs.push((s.lastSeg = seg));
+            s.segs.push((s.lastSeg = newest = seg));
           }
           if (!pl.live) s.live = false;
         }
         yield* merged();
       }
+      if (anyLive && !task.stopped) task.cut = true;
     }
 
     if (raw) {
@@ -3624,14 +3686,16 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       else if (!w) await start(chunk, false);
       else for (const b of dem.push(chunk)) await w.addBatch('v', b);
     };
+    watchIdle(task, () => task.bytes, stop);
     try {
       const r = await request(url, { referer, long: true, stream: true, signal: ac.signal, onBytes: (n) => task.addBytes(n), onChunk: feed });
       if (r.data?.length) await feed(r.data);
+      task.cut = !task.stopped;
     } catch (e) {
       if (task.signal.aborted) throw new AbortedError();
-      if (e instanceof DrmError || !size) throw task.stopped ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
+      if (e instanceof DrmError || !size) throw task.stopped || task.cut ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
       // Kopan yayında o ana kadar gelen kaybolmasın.
-      if (!task.stopped)
+      if (!task.stopped && !task.cut)
         task.warn = L(
           `Yayın yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
           `The stream was cut off (${e.message}). The part received so far was saved.`,
@@ -3679,6 +3743,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     try {
       await run(task, sink);
       task.status = 'done';
+      if (task.cut)
+        view.toast(L('Yayın kesildi; kayıt bitirildi ve dosya kaydedildi.', 'The stream stopped. The recording was finished and saved.'));
     } catch (e) {
       await sink.abort();
       task.status = e instanceof AbortedError ? 'cancel' : 'err';
@@ -4415,11 +4481,22 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     /** Düğmenin durumunu çizer; aynı işlev panel kartında da kullanılır. */
     paintGo(b, v, base) {
       const t = this.taskOf(v);
-      const st = !t ? (this.waiting.has(v) ? 'wait' : 'idle') : t.status === 'run' ? (t.live ? 'live' : 'run') : t.status;
+      const st = !t
+        ? this.waiting.has(v)
+          ? 'wait'
+          : isLiveVideo(v)
+            ? 'rec'
+            : 'idle'
+        : t.status === 'run'
+          ? t.live
+            ? 'live'
+            : 'run'
+          : t.status;
       if (b._st !== st) {
         b._st = st;
         const [cls, ic, tip] = {
           idle: ['idle', 'down', L('Videoyu indir', 'Download video')],
+          rec: ['idle rec', 'rec', L('Canlı yayını kaydet', 'Record live stream')],
           wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
           run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
           live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
@@ -4854,7 +4931,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       } else this.dockMenu.removeAttribute('role');
       this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
       this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
-      this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}`;
+      const rec = act.length > 0 && act.every((t) => t.live);
+      if (this.dockRec !== rec) {
+        this.dockRec = rec;
+        this.dockGo.firstChild.replaceWith(icon(rec ? 'rec' : 'down'));
+      }
+      this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}${rec ? ' rec' : ''}`;
       setRing(this.dockGo, sized.length ? sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length : 0.25);
       this.dockMenu.hidden = !this.dockOpen;
       if (this.dockOpen === 'tasks') {

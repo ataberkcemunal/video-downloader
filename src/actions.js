@@ -36,6 +36,8 @@ async function launch(name, toDisk, run, el) {
   try {
     await run(task, sink);
     task.status = 'done';
+    if (task.cut)
+      view.toast(L('Yayın kesildi; kayıt bitirildi ve dosya kaydedildi.', 'The stream stopped. The recording was finished and saved.'));
   } catch (e) {
     await sink.abort();
     task.status = e instanceof AbortedError ? 'cancel' : 'err';

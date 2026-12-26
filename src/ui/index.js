@@ -190,7 +190,12 @@ export const ui = {
     } else this.dockMenu.removeAttribute('role');
     this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
     this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
-    this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}`;
+    const rec = act.length > 0 && act.every((t) => t.live);
+    if (this.dockRec !== rec) {
+      this.dockRec = rec;
+      this.dockGo.firstChild.replaceWith(icon(rec ? 'rec' : 'down'));
+    }
+    this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}${rec ? ' rec' : ''}`;
     setRing(this.dockGo, sized.length ? sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length : 0.25);
     this.dockMenu.hidden = !this.dockOpen;
     if (this.dockOpen === 'tasks') {

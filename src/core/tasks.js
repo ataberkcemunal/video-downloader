@@ -19,6 +19,8 @@ export class Task {
   /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
   live = false;
   stopped = false;
+  /** Kullanıcı bitirmeden yayın kesildi; kayıt kendiliğinden tamamlandı. */
+  cut = false;
   started = Date.now();
   endedAt = 0;
   ac = new AbortController();

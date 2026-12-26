@@ -25,6 +25,11 @@ export function parseMPD(text, base) {
     const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
     return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null;
   };
+  /** "60" ya da "60000/1001" */
+  const rate = (s) => {
+    const [a, b = 1] = s.split('/').map(Number);
+    return a / b || 0;
+  };
   const baseOf = (el, b) => {
     const k = kids(el, 'BaseURL')[0];
     return k ? absUrl(k.textContent.trim(), b) : b;
@@ -66,6 +71,7 @@ export function parseMPD(text, base) {
             bw: +at('bandwidth') || 0,
             w: +at('width') || 0,
             h: +at('height') || 0,
+            fps: rate(at('frameRate')),
             codecs: at('codecs'),
             lang: at('lang'),
             segs: [],
@@ -168,7 +174,7 @@ export function parseMPD(text, base) {
   const pick = (k) =>
     periods[0]
       .filter((r) => r.kind === k)
-      .sort((a, b) => b.h - a.h || b.bw - a.bw)
+      .sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw)
       .map(join);
   return { videos: pick('video'), audios: pick('audio'), live, drm, duration: total ?? clock };
 }

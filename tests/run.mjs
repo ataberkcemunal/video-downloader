@@ -157,6 +157,7 @@ PAGES['olcek.html'] =
   `<!doctype html><meta charset=utf-8><title>Tasarım</title><body style="margin:0"><iframe src="/kiosk.html" style="border:0;width:1080px;height:1920px;transform:scale(.41);transform-origin:0 0;position:absolute;left:100px;top:20px"></iframe>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
+PAGES['live-donan.html'] = get('/live.m3u8?donan');
 PAGES['live-gizli.html'] = get('/live.m3u8?gizli');
 
 // ── Tarayıcı ──
@@ -164,7 +165,7 @@ const src = fs
   .readFileSync(path.join(here, '../src/video-yakalayici.user.js'), 'utf8')
   .replace(
     '/*@@TEST@@*/',
-    'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media,grabAll,releaseMemory,blobUrls,shadowRoots,extraMedia};',
+    'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media,grabAll,releaseMemory,blobUrls,shadowRoots,extraMedia,IDLE};',
   );
 const shim = `(()=>{const unsafeWindow=window;const GM_info=window.__store?.info;const GM_getValue=(k,d)=>k==='frameKey'?[...Array(32).keys()]:(window.__store?.[k]??d),GM_setValue=(k,v)=>{(window.__store??={})[k]=v},GM_registerMenuCommand=(t,f)=>{(window.__menu??=[]).push([t,f])},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
 const GM_xmlhttpRequest=(o)=>{let dead=false;if(o.responseType==='stream')(window.__streams??=[]).push(o.url);window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,responseText:new TextDecoder().decode(b),readyState:4};if(o.responseType==='stream'){o.onloadstart({...x,response:new Blob([b]).stream()});return}o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
@@ -922,6 +923,61 @@ for (const [id, page, start, act] of [
       const r = verify(f2);
       assert(!r.bad.length, r.bad.join('; '));
     }
+    await p.context().close();
+    return `${n} kare`;
+  });
+}
+// Yayın kesilince (ör. herkese açık yayın bitince) kayıt kendiliğinden bitip iner.
+for (const [id, page, type] of [
+  ['oynatici', 'hlsjs.html', 'pin'],
+  ['dogrudan', 'bos.html', 'direct'],
+  ['hls', 'live-donan.html', 'hls'],
+  ['kayit', 'kayit.html', 'pin'],
+]) {
+  test(`yayin-kesilince-${id}`, async (name) => {
+    const p = await open(page);
+    await p.setViewportSize({ width: 900, height: 700 });
+    await p.evaluate(() => Object.assign(__vy.IDLE, { shown: 4000, hidden: 4000, paused: 4000 }));
+    if (type === 'direct') await addLive(p, liveUrl('f=h264-opus.mkv'));
+    if (page === 'hlsjs.html') await p.evaluate(() => Object.defineProperty(v, 'duration', { get: () => Infinity }));
+    const { f } = await grab(p, name, async (q) => {
+      if (type === 'pin') {
+        await q.waitForFunction(() => v.readyState >= 2);
+        await q.waitForTimeout(600);
+        const b = await hoverPin(q, 'v');
+        assert(await q.evaluate(() => /rec/.test(__vy.ui.pins.get(v).className)), 'kayıt simgesi yok');
+        await shot(q, `canli-dugme-${id}`);
+        await q.mouse.click(b.x + 20, b.y + 18);
+      } else {
+        await waitItem(q, type);
+        q.evaluate((t) => {
+          __vy.download(
+            [...__vy.items.values()].find((x) => x.type === t),
+            false,
+          );
+        }, type);
+      }
+      await q.waitForFunction(() => __vy.tasks[0]?.live);
+      if (page === 'kayit.html') setTimeout(() => q.evaluate(() => (v.srcObject = null)).catch(() => {}), 2500);
+      await q.waitForTimeout(700);
+      await shot(q, `canli-kayit-${id}`);
+      await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 30000 });
+    });
+    const s = await p.evaluate(() => [__vy.tasks[0].status, __vy.tasks[0].cut, __vy.ui.wrap.textContent.includes('Yayın kesildi')]);
+    assert(s[0] === 'done' && s[1] && s[2], JSON.stringify(s));
+    const n = +sh('ffprobe', [
+      '-v',
+      'error',
+      '-count_packets',
+      '-select_streams',
+      'v',
+      '-show_entries',
+      'stream=nb_read_packets',
+      '-of',
+      'csv=p=0',
+      f,
+    ]).stdout.split(/\s/)[0];
+    assert(n > 40, `${n} kare`);
     await p.context().close();
     return `${n} kare`;
   });

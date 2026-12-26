@@ -126,6 +126,8 @@ export function resolveItem(it) {
 /** Doğrudan adres, boyutu bildirilmeyen bir medya yayını mı? */
 export const isLive = (it) =>
   it.type === 'direct' && it.state === 'ok' && !it.size && /^(video|audio)\/|\/ogg$|octet-stream/.test(it.ctype || '');
+/** Sonu belli olmayan video: indirilmez, kaydedilir. Boyutu bilinen dosyanın yalnızca süre bilgisi eksiktir. */
+export const isLiveVideo = (v) => v.duration === Infinity && !itemOf(v)?.size;
 /** Seçili kalite için kullanılabilir ses izleri */
 export const audiosFor = (it) => {
   if (it.mpd) return it.audios;

@@ -20,6 +20,16 @@ test('master playlist: variants are sorted, URLs absolute', () => {
   );
   assert.equal(p.audios[0].name, 'TR, stereo');
 });
+test('at the same height, the higher frame rate comes first', () => {
+  const p = parseM3U8(
+    '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1280x720,FRAME-RATE=30\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=8,RESOLUTION=1280x720,FRAME-RATE=60\nb.m3u8\n',
+    base,
+  );
+  assert.deepEqual(
+    p.variants.map((v) => v.fps),
+    [60, 30],
+  );
+});
 test('media playlist: byte ranges, gaps, keys, discontinuities', () => {
   const p = parseM3U8(
     '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXTINF:4,\n#EXT-X-BYTERANGE:100@0\nx.ts\n#EXTINF:4,\n#EXT-X-BYTERANGE:50\nx.ts\n#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=NONE\n#EXT-X-GAP\n#EXTINF:4,\ngap.ts\n#EXTINF:2,\ny.ts\n#EXT-X-ENDLIST',

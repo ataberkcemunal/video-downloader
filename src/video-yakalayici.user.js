@@ -3279,6 +3279,8 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
 .more[aria-expanded=true] svg{transform:rotate(180deg)}
 .go:hover,.more:hover{background:var(--hov);color:var(--fg)}
+.pin .cap:hover,.dock .cap:hover{background:#0c0e12f0}.pin .go:hover,.pin .more:hover,.dock .go:hover{background:none}
+.pin .go>svg:first-child{transition:transform .15s}.pin .go:hover>svg:first-child{transform:scale(1.12)}
 .go .a{transition:transform .18s}.go:hover .a{transform:translateY(1.5px)}
 .go .ring{position:absolute;inset:3px 4px;width:30px;height:28px;stroke:var(--ac);stroke-width:2;transform:rotate(-90deg)}
 .go .ring circle:first-child{stroke:var(--line)}

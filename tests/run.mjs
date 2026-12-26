@@ -982,6 +982,34 @@ for (const [id, page, type] of [
     return `${n} kare`;
   });
 }
+// Fare düğmeye gelince zemin açılıp solmamalı, koyulaşmalı.
+test('dugme-uzerine-gelince', async (id) => {
+  const p = await open('kayit.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.addStyleTag({ content: 'video{filter:brightness(0) invert(.6)}' });
+  await p.waitForFunction(() => v.readyState >= 2);
+  const b = await hoverPin(p, 'v');
+  const clip = { x: b.x - 10, y: b.y - 10, width: 84, height: 56 };
+  const light = async (n) => {
+    const f = path.join(out, `ui-${id}-${n}.png`);
+    await p.screenshot({ path: f, clip });
+    // Simgenin solundaki boş zemin: 6×6 piksel ortalaması
+    return spawnSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'crop=4:10:14:22,scale=1:1,format=gray', '-f', 'rawvideo', '-']).stdout[0];
+  };
+  await p.waitForTimeout(300);
+  const idle = await light('once');
+  const seen = [idle];
+  for (const [n, x] of [
+    ['simge', 20],
+    ['ok', 50],
+  ]) {
+    await p.mouse.move(b.x + x, b.y + 18);
+    await p.waitForTimeout(400);
+    seen.push(await light(n));
+  }
+  assert(seen[1] < idle && seen[2] < idle, `zemin parlaklığı: ${seen}`);
+  return `parlaklık ${seen.join(' → ')}`;
+});
 test('kose-etiketi', async () => {
   const p = await open('coklu.html');
   await p.setViewportSize({ width: 900, height: 620 });

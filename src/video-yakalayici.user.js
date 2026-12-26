@@ -171,8 +171,21 @@
     flac: 'audio/flac',
   };
   const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
+  /** Sunucuların kullandığı standart dışı adlar */
+  const ALIASES = {
+    'video/x-m4v': 'video/mp4',
+    'application/mp4': 'video/mp4',
+    'audio/x-m4a': 'audio/mp4',
+    'audio/m4a': 'audio/mp4',
+    'audio/mp3': 'audio/mpeg',
+    'audio/x-wav': 'audio/wav',
+    'audio/wave': 'audio/wav',
+    'audio/x-flac': 'audio/flac',
+    'application/ogg': 'audio/ogg',
+  };
   const extOfMime = (mime = '') => {
-    const m = mime.split(';')[0].trim().toLowerCase();
+    const name = mime.split(';')[0].trim().toLowerCase(),
+      m = ALIASES[name] || name;
     return Object.keys(MIMES).find((k) => MIMES[k] === m) || '';
   };
   /** MP4'e çevrilemeyen akış özgün biçimiyle yazıldığında gösterilen uyarı */
@@ -186,6 +199,12 @@
           'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
           'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
         );
+  /** Uzun canlı kayıt yarıda hata verdiğinde, yazılan bölüm saklanırken gösterilen uyarı */
+  const cutWarning = (e) =>
+    L(
+      `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+      `Recording was cut off (${e.message}). The part recorded so far was saved.`,
+    );
   function saveBlob(blob, name) {
     const url = nativeCreateURL(blob);
     const a = document.createElement('a');
@@ -203,10 +222,13 @@
   /** Alt alanları farklı kişilere ait barındırma hizmetleri */
   const SHARED_HOSTS =
     /(?:^|\.)(github\.io|gitlab\.io|pages\.dev|workers\.dev|r2\.dev|vercel\.app|netlify\.app|web\.app|firebaseapp\.com|herokuapp\.com|blogspot\.com|wordpress\.com|cloudfront\.net|amazonaws\.com|azurewebsites\.net|windows\.net|appspot\.com|fly\.dev|onrender\.com|b-cdn\.net|glitch\.me|repl\.co|surge\.sh|ngrok\.io)$/;
+  /** `localhost.` ile `localhost` aynı adrestir; sondaki nokta kuralları atlatamasın. */
+  const bare = (host) => host.replace(/\.$/, '');
   const isIp = (host) => host.includes(':') || /^\d+(\.\d+){3}$/.test(host);
 
   /** Kayıtlı alan adı: `cdn.site.com.tr` → `site.com.tr`. IP adresleri ve ortak barındırmalar bölünmez. */
-  function siteOf(host) {
+  function siteOf(name) {
+    const host = bare(name);
     if (isIp(host) || SHARED_HOSTS.test(host)) return host;
     const parts = host.split('.');
     const n = parts.length > 2 && parts.at(-1).length === 2 && SECOND_LEVEL.test(parts.at(-2)) ? 3 : 2;
@@ -216,7 +238,7 @@
 
   /** Modem, NAS, localhost gibi yalnızca kullanıcının ağından erişilen adresler */
   function isPrivateHost(host) {
-    const h = host.replace(/^\[|\]$/g, '');
+    const h = bare(host).replace(/^\[|\]$/g, '');
     if (h === 'localhost' || /\.(localhost|local|internal|lan|home|home\.arpa)$/.test(h)) return true;
     if (h.includes(':')) return h === '::' || h === '::1' || /^(f[cd]|fe[89ab])/i.test(h) || /^::ffff:/i.test(h);
     if (!isIp(h)) return !h.includes('.');
@@ -411,6 +433,9 @@
     return { status: r.status, headers, data: await pump(r.body, o) };
   }
   function viaGM(url, o) {
+    const from = hostOf(o.referer || location.href),
+      // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
+      anonymous = !sameSite(hostOf(url), from);
     return new Promise((res, rej) => {
       const headers = { Referer: o.referer || location.href };
       if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
@@ -427,6 +452,17 @@
       const stop = () => {
         finish(rej, new AbortedError());
         req?.abort?.();
+      };
+      /** Çerez ve yerel ağ kuralları yönlendirmeyle atlatılamasın: yanıt başka yerden geldiyse kullanılmaz. */
+      const strayed = (r) => {
+        const to = hostOf(r.finalUrl || '');
+        if (done || !to) return done;
+        if (isPrivateHost(to) && !isPrivateHost(location.hostname)) finish(rej, new HttpError(0));
+        else if (!anonymous && !sameSite(to, from))
+          finish(res, viaGM(r.finalUrl, o)); // aynı dosya, bu kez çerezsiz
+        else return false;
+        setTimeout(() => req?.abort?.(), 0);
+        return true;
       };
       const early = (r) => {
         if (!o.headOnly || done || !(r.readyState >= 2) || !r.status) return;
@@ -456,14 +492,17 @@
         headers,
         responseType: o.stream ? 'stream' : 'arraybuffer',
         timeout: o.long ? 0 : 60000,
-        // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
-        anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
-        onloadstart: live,
+        anonymous,
+        onloadstart: (r) => {
+          if (!strayed(r)) live(r);
+        },
         onreadystatechange: (r) => {
+          if (strayed(r)) return;
           early(r);
           live(r);
         },
         onprogress: (e) => {
+          if (strayed(e)) return;
           early(e);
           if (!done && !o.stream && e.loaded > seen) {
             o.onBytes?.(e.loaded - seen);
@@ -471,6 +510,7 @@
           }
         },
         onload: (r) => {
+          if (strayed(r)) return;
           live(r);
           if (reading) return;
           if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
@@ -748,6 +788,8 @@
           if (!s.ok) await Promise.race([s.p, task.stopP]);
           if (task.signal.aborted) throw new AbortedError();
           if (!s.ok) return;
+          // Kullanıcı bitirdiyse sıradaki parçanın hatası, ineni kaydetmeye engel değildir.
+          if (s.e && task.stopped) return;
           if (s.e) throw s.e;
           await consume(s.job, s.v);
           q.shift();
@@ -2354,10 +2396,7 @@
       } catch (e) {
         // Uzun kayıt tek bozuk parça yüzünden kaybolmasın.
         if (!live || !wrote || e instanceof AbortedError || e instanceof DrmError) throw e;
-        task.warn = L(
-          `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
-          `Recording was cut off (${e.message}). The part recorded so far was saved.`,
-        );
+        task.warn = cutWarning(e);
       }
       task.rescue = null;
       if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
@@ -2665,8 +2704,10 @@
     if (!root || root.localName !== 'MPD') throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
     const kids = (el, n) => [...el.children].filter((c) => c.localName === n);
     const iso = (s) => {
-      const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
-      return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null;
+      const m = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
+      if (!m) return null;
+      const [y, mo, d, hr, min, sec] = m.slice(1).map((x) => +x || 0);
+      return (y * 365 + mo * 30 + d) * 86400 + hr * 3600 + min * 60 + sec;
     };
     /** "60" ya da "60000/1001" */
     const rate = (s) => {
@@ -3252,7 +3293,12 @@
     }
     return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
   }
-  const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+  /**
+   * Adresi kopyalanan komutta tek bir değer olarak tutar. Windows'ta cmd tek tırnağı tanımaz, PowerShell çift
+   * tırnak içinde `$` ve ters tırnağı işler; ikisinde de zararsız olması için bu karakterler yüzdeyle kodlanır.
+   */
+  const shellQuote = (s, windows = /Windows/.test(navigator.userAgent)) =>
+    windows ? `"${s.replace(/["$`\s]/g, (c) => encodeURIComponent(c))}"` : `'${s.replace(/'/g, "'\\''")}'`;
   const fileOf = (u) => {
     try {
       return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname;
@@ -3499,6 +3545,16 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (anyLive && !task.stopped) task.cut = true;
     }
 
+    /** Uzun canlı kayıt tek bozuk parça yüzünden kaybolmasın: o ana kadar yazılan saklanır. */
+    const run = async (consume, wrote) => {
+      try {
+        await pool(task, jobs(), load, consume);
+      } catch (e) {
+        if (!anyLive || !wrote() || e instanceof AbortedError || e instanceof DrmError) throw e;
+        task.warn = cutWarning(e);
+      }
+    };
+
     if (raw) {
       const ext = { ts: 'ts', mp4: 'mp4', webm: 'webm', aac: 'aac', mp3: 'mp3' };
       const base = name.replace(/\.[^.]+$/, '');
@@ -3508,7 +3564,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       });
       task.warn = rawWarning(sources.length);
       if (anyLive) armRescue(task, sink, () => sources.forEach((s) => s.sink.saveCopy(s.name)));
-      await pool(task, jobs(), load, async ({ src, seg }, v) => {
+      const save = async ({ src, seg }, v) => {
         seg.p = null;
         task.done++;
         if (!v) return;
@@ -3518,7 +3574,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         }
         const skip = src.type === 'ts' ? Math.max(0, tsStart(v.data)) : 0;
         await src.sink.write(v.data.subarray(skip));
-      });
+      };
+      await run(save, () => sink.pos > 0);
       task.rescue = null;
       for (const s of sources) await s.sink.close(s.name, mimeOf(s.name.split('.').pop()));
       return;
@@ -3528,7 +3585,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     await w.begin();
     if (anyLive) armRescue(task, sink, () => w.tracks.size && sink.saveCopy(name, w.build()));
     let missing = 0;
-    await pool(task, jobs(), load, async ({ src, seg }, v) => {
+    const mux = async ({ src, seg }, v) => {
       seg.p = null;
       task.done++;
       if (!v) {
@@ -3558,11 +3615,12 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         src.grp = seg.grp;
       }
       for (const b of got) await w.addBatch(src.key, keepKinds(b, src.accept), seg.off ?? src.shift ?? 0);
-    });
+    };
+    await run(mux, () => w.tracks.size > 0);
     for (const src of sources)
       if (src.dem) for (const b of src.dem.flush()) await w.addBatch(src.key, keepKinds(b, src.accept), src.shift || 0);
     if (missing)
-      task.warn = L(
+      task.warn ||= L(
         `${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`,
         `${missing} ${missing === 1 ? 'segment was' : 'segments were'} missing on the server, so the file may have short gaps.`,
       );
@@ -3761,6 +3819,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
     task.ac.abort(); // geride kalan istekler boşuna sürmesin
     task.keys = null;
+    if (task.status !== 'err') task.retry = null; // işlev video öğesini bellekte tutar
     task.endedAt = Date.now();
     view.changed();
     return task;
@@ -4655,12 +4714,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           h(
             'div',
             { className: 'act' },
+            live && t.status === 'pause' && h('button', { onclick: () => t.resume() }, L('Devam', 'Resume')),
             live
               ? h('button', { onclick: () => t.finishEarly() }, L('Bitir ve kaydet', 'Finish and save'))
               : t.status === 'pause'
                 ? h('button', { onclick: () => t.resume() }, L('Devam', 'Resume'))
                 : h('button', { onclick: () => t.pause() }, L('Duraklat', 'Pause')),
-            t.status === 'pause' && t.done
+            !live && t.status === 'pause' && t.done
               ? h(
                   'button',
                   { title: L('Şu ana kadar ineni kaydet', 'Save what has downloaded so far'), onclick: () => t.finishEarly() },

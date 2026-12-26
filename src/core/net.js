@@ -62,6 +62,9 @@ async function viaPage(url, o, credentials) {
   return { status: r.status, headers, data: await pump(r.body, o) };
 }
 function viaGM(url, o) {
+  const from = hostOf(o.referer || location.href),
+    // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
+    anonymous = !sameSite(hostOf(url), from);
   return new Promise((res, rej) => {
     const headers = { Referer: o.referer || location.href };
     if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
@@ -78,6 +81,17 @@ function viaGM(url, o) {
     const stop = () => {
       finish(rej, new AbortedError());
       req?.abort?.();
+    };
+    /** Çerez ve yerel ağ kuralları yönlendirmeyle atlatılamasın: yanıt başka yerden geldiyse kullanılmaz. */
+    const strayed = (r) => {
+      const to = hostOf(r.finalUrl || '');
+      if (done || !to) return done;
+      if (isPrivateHost(to) && !isPrivateHost(location.hostname)) finish(rej, new HttpError(0));
+      else if (!anonymous && !sameSite(to, from))
+        finish(res, viaGM(r.finalUrl, o)); // aynı dosya, bu kez çerezsiz
+      else return false;
+      setTimeout(() => req?.abort?.(), 0);
+      return true;
     };
     const early = (r) => {
       if (!o.headOnly || done || !(r.readyState >= 2) || !r.status) return;
@@ -107,14 +121,17 @@ function viaGM(url, o) {
       headers,
       responseType: o.stream ? 'stream' : 'arraybuffer',
       timeout: o.long ? 0 : 60000,
-      // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
-      anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
-      onloadstart: live,
+      anonymous,
+      onloadstart: (r) => {
+        if (!strayed(r)) live(r);
+      },
       onreadystatechange: (r) => {
+        if (strayed(r)) return;
         early(r);
         live(r);
       },
       onprogress: (e) => {
+        if (strayed(e)) return;
         early(e);
         if (!done && !o.stream && e.loaded > seen) {
           o.onBytes?.(e.loaded - seen);
@@ -122,6 +139,7 @@ function viaGM(url, o) {
         }
       },
       onload: (r) => {
+        if (strayed(r)) return;
         live(r);
         if (reading) return;
         if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));

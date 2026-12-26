@@ -23,6 +23,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The button on the video keeps its icon at full strength; only its background is slightly transparent, and the icon and the arrow darken separately on hover.
 - The corner button is now a label with the recording time and size, or the download percentage.
 - The download button no longer appears on videos detected as DRM-protected.
+- On Windows, the copied yt-dlp command uses double quotes, so it works in Command Prompt.
+
+### Fixed
+- A live playlist recording is kept when a segment can’t be read, instead of being lost.
+- **Finish and save** no longer discards the file when the next segment fails at that moment.
+- A live recording paused by a connection problem can be continued with **Resume**.
+- DASH manifests that write their length with years and months (`P0Y0M0DT…`) open again.
+- Audio and video files served with common non-standard types, such as `audio/x-m4a`, get the right extension.
+
+### Security
+- Cookies are not sent on to another site, and private network addresses are not reached, when a video address redirects there.
+- Hosts written with a trailing dot, such as `localhost.`, follow the same rules as those without it.
+- Page addresses can’t add commands to the copied yt-dlp command on Windows.
 
 ## [1.5.0] - 2026-12-24
 

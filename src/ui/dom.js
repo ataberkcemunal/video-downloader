@@ -98,7 +98,12 @@ export function frameZoom() {
   }
   return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
 }
-export const shellQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+/**
+ * Adresi kopyalanan komutta tek bir değer olarak tutar. Windows'ta cmd tek tırnağı tanımaz, PowerShell çift
+ * tırnak içinde `$` ve ters tırnağı işler; ikisinde de zararsız olması için bu karakterler yüzdeyle kodlanır.
+ */
+export const shellQuote = (s, windows = /Windows/.test(navigator.userAgent)) =>
+  windows ? `"${s.replace(/["$`\s]/g, (c) => encodeURIComponent(c))}"` : `'${s.replace(/'/g, "'\\''")}'`;
 export const fileOf = (u) => {
   try {
     return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname;

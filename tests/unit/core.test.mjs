@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isPrivateHost, sameSite, siteOf } from '../../src/core/site.js';
+import { request } from '../../src/core/net.js';
 import { readText, safeName } from '../../src/core/util.js';
 import { pool, Task, tasks } from '../../src/core/tasks.js';
 import { extOfMime } from '../../src/core/sinks.js';
 import { saveSetting, setDisabled, settings } from '../../src/settings.js';
+import { shellQuote } from '../../src/ui/dom.js';
 import { isNewer } from '../../src/update.js';
 
 test('cookies are shared only inside one registrable domain', () => {
@@ -16,6 +18,7 @@ test('cookies are shared only inside one registrable domain', () => {
     ['a.github.io', 'b.github.io'],
     ['10.0.1.1', '192.168.1.1'],
     ['evil.com', 'bank.com'],
+    ['evil.com.', 'bank.com.'],
   ])
     assert.ok(!sameSite(a, b), `${a} / ${b}`);
 });
@@ -31,6 +34,8 @@ test('private network hosts are recognised', () => {
     '[fd00::1]',
     'nas.local',
     'router',
+    'localhost.',
+    'nas.local.',
   ])
     assert.ok(isPrivateHost(h), h);
   for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '[2606:4700::1]']) assert.ok(!isPrivateHost(h), h);
@@ -46,6 +51,8 @@ test('file names are valid on every platform and fit the byte limit', () => {
 test('extensions come from the MIME type', () => {
   assert.equal(extOfMime('video/webm; codecs="vp9"'), 'webm');
   assert.equal(extOfMime('video/quicktime'), 'mov');
+  assert.equal(extOfMime('audio/x-m4a'), 'm4a');
+  assert.equal(extOfMime('audio/mp3'), 'mp3');
   assert.equal(extOfMime('application/octet-stream'), '');
 });
 test('readText stops an endless response at the limit', async () => {
@@ -126,4 +133,83 @@ test('cancel interrupts the retry delay', async () => {
   assert.equal(task.status, 'cancel');
   globalThis.GM_xmlhttpRequest = old;
   tasks.length = 0;
+});
+test('finishing early keeps what was downloaded when the next segment fails', async () => {
+  const task = new Task('f'),
+    out = [];
+  await pool(
+    task,
+    [1, 2],
+    async (n) => {
+      if (n === 2) {
+        await task.stopP;
+        throw new Error('stopped');
+      }
+      return n;
+    },
+    async (_, v) => {
+      out.push(v);
+      await wait(5); // let the next segment start
+      task.finishEarly(); // the user stops while this segment is still being written
+      await wait(20);
+    },
+  );
+  assert.deepEqual(out, [1]);
+  tasks.length = 0;
+});
+
+/** Answers GM requests from a table: address → { to, body }; `to` is where the server redirects. */
+async function withServer(table, run) {
+  const old = globalThis.GM_xmlhttpRequest,
+    sent = [];
+  globalThis.GM_xmlhttpRequest = (o) => {
+    const { to = o.url, body = 'x' } = table[o.url] || {};
+    sent.push([o.url, o.anonymous]);
+    const r = { status: 200, finalUrl: to, readyState: 4, responseHeaders: '', response: new TextEncoder().encode(body).buffer };
+    setTimeout(() => {
+      o.onreadystatechange({ ...r, readyState: 2, response: null });
+      o.onload(r);
+    }, 0);
+    return { abort() {} };
+  };
+  try {
+    return { text: await run().then((r) => new TextDecoder().decode(r.data)), sent };
+  } catch (error) {
+    return { error, sent };
+  } finally {
+    globalThis.GM_xmlhttpRequest = old;
+  }
+}
+const viaGM = (url) => () => request(url, { prefer: 'gm' });
+test('a redirect to another site is fetched again without cookies', async () => {
+  const own = 'http://cdn.page.example/v.mp4',
+    other = 'http://bank.test/private';
+  const { text, sent } = await withServer({ [own]: { to: other, body: 'with cookies' }, [other]: { body: 'public' } }, viaGM(own));
+  assert.equal(text, 'public');
+  assert.deepEqual(sent, [
+    [own, false],
+    [other, true],
+  ]);
+});
+test('a redirect to a private address is refused', async () => {
+  const url = 'http://cdn.other.test/v.mp4';
+  const { error } = await withServer({ [url]: { to: 'http://192.168.1.1/' } }, viaGM(url));
+  assert.ok(error);
+});
+test('redirects inside a site and between public hosts still work', async () => {
+  for (const [url, to] of [
+    ['http://cdn.page.example/v.mp4', 'http://edge.page.example/v.mp4'],
+    ['http://a.test/v.mp4', 'http://b.test/v.mp4'],
+  ]) {
+    const { text, sent } = await withServer({ [url]: { to, body: 'ok' } }, viaGM(url));
+    assert.equal(text, 'ok');
+    assert.equal(sent.length, 1);
+  }
+});
+test('copied commands cannot be broken out of', () => {
+  const evil = "https://x.test/a'&calc&'?b=$(id)`id`&c=1";
+  assert.equal(shellQuote("a'b", false), "'a'\\''b'");
+  const win = shellQuote(evil, true);
+  assert.match(win, /^"[^"$`]*"$/);
+  assert.ok(win.includes('&c=1'));
 });

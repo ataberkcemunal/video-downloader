@@ -22,8 +22,10 @@ export function parseMPD(text, base) {
   if (!root || root.localName !== 'MPD') throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
   const kids = (el, n) => [...el.children].filter((c) => c.localName === n);
   const iso = (s) => {
-    const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
-    return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : null;
+    const m = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s || '');
+    if (!m) return null;
+    const [y, mo, d, hr, min, sec] = m.slice(1).map((x) => +x || 0);
+    return (y * 365 + mo * 30 + d) * 86400 + hr * 3600 + min * 60 + sec;
   };
   /** "60" ya da "60000/1001" */
   const rate = (s) => {

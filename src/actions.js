@@ -48,6 +48,7 @@ async function launch(name, toDisk, run, el) {
   }
   task.ac.abort(); // geride kalan istekler boşuna sürmesin
   task.keys = null;
+  if (task.status !== 'err') task.retry = null; // işlev video öğesini bellekte tutar
   task.endedAt = Date.now();
   view.changed();
   return task;

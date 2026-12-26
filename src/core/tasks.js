@@ -189,6 +189,8 @@ export async function pool(task, gen, work, consume) {
         if (!s.ok) await Promise.race([s.p, task.stopP]);
         if (task.signal.aborted) throw new AbortedError();
         if (!s.ok) return;
+        // Kullanıcı bitirdiyse sıradaki parçanın hatası, ineni kaydetmeye engel değildir.
+        if (s.e && task.stopped) return;
         if (s.e) throw s.e;
         await consume(s.job, s.v);
         q.shift();

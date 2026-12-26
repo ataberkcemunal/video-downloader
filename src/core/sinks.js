@@ -94,8 +94,21 @@ const MIMES = {
   flac: 'audio/flac',
 };
 export const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
+/** Sunucuların kullandığı standart dışı adlar */
+const ALIASES = {
+  'video/x-m4v': 'video/mp4',
+  'application/mp4': 'video/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/x-flac': 'audio/flac',
+  'application/ogg': 'audio/ogg',
+};
 export const extOfMime = (mime = '') => {
-  const m = mime.split(';')[0].trim().toLowerCase();
+  const name = mime.split(';')[0].trim().toLowerCase(),
+    m = ALIASES[name] || name;
   return Object.keys(MIMES).find((k) => MIMES[k] === m) || '';
 };
 /** MP4'e çevrilemeyen akış özgün biçimiyle yazıldığında gösterilen uyarı */
@@ -109,6 +122,12 @@ export const rawWarning = (files) =>
         'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
         'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
       );
+/** Uzun canlı kayıt yarıda hata verdiğinde, yazılan bölüm saklanırken gösterilen uyarı */
+export const cutWarning = (e) =>
+  L(
+    `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+    `Recording was cut off (${e.message}). The part recorded so far was saved.`,
+  );
 export function saveBlob(blob, name) {
   const url = nativeCreateURL(blob);
   const a = document.createElement('a');

@@ -103,12 +103,13 @@ export const rows = {
         h(
           'div',
           { className: 'act' },
+          live && t.status === 'pause' && h('button', { onclick: () => t.resume() }, L('Devam', 'Resume')),
           live
             ? h('button', { onclick: () => t.finishEarly() }, L('Bitir ve kaydet', 'Finish and save'))
             : t.status === 'pause'
               ? h('button', { onclick: () => t.resume() }, L('Devam', 'Resume'))
               : h('button', { onclick: () => t.pause() }, L('Duraklat', 'Pause')),
-          t.status === 'pause' && t.done
+          !live && t.status === 'pause' && t.done
             ? h(
                 'button',
                 { title: L('Şu ana kadar ineni kaydet', 'Save what has downloaded so far'), onclick: () => t.finishEarly() },

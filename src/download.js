@@ -3,7 +3,7 @@ import { L, aes } from './core/env.js';
 import { watchIdle } from './core/idle.js';
 import { armRescue } from './core/rescue.js';
 import { getText, probe, request } from './core/net.js';
-import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
+import { BlobSink, cutWarning, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { pool } from './core/tasks.js';
 import { steadySleep } from './core/timer.js';
 import { AbortedError, DrmError, fmtTime } from './core/util.js';
@@ -175,6 +175,16 @@ export async function downloadStreams(task, sources, sink, name, referer) {
     if (anyLive && !task.stopped) task.cut = true;
   }
 
+  /** Uzun canlı kayıt tek bozuk parça yüzünden kaybolmasın: o ana kadar yazılan saklanır. */
+  const run = async (consume, wrote) => {
+    try {
+      await pool(task, jobs(), load, consume);
+    } catch (e) {
+      if (!anyLive || !wrote() || e instanceof AbortedError || e instanceof DrmError) throw e;
+      task.warn = cutWarning(e);
+    }
+  };
+
   if (raw) {
     const ext = { ts: 'ts', mp4: 'mp4', webm: 'webm', aac: 'aac', mp3: 'mp3' };
     const base = name.replace(/\.[^.]+$/, '');
@@ -184,7 +194,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
     });
     task.warn = rawWarning(sources.length);
     if (anyLive) armRescue(task, sink, () => sources.forEach((s) => s.sink.saveCopy(s.name)));
-    await pool(task, jobs(), load, async ({ src, seg }, v) => {
+    const save = async ({ src, seg }, v) => {
       seg.p = null;
       task.done++;
       if (!v) return;
@@ -194,7 +204,8 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       }
       const skip = src.type === 'ts' ? Math.max(0, tsStart(v.data)) : 0;
       await src.sink.write(v.data.subarray(skip));
-    });
+    };
+    await run(save, () => sink.pos > 0);
     task.rescue = null;
     for (const s of sources) await s.sink.close(s.name, mimeOf(s.name.split('.').pop()));
     return;
@@ -204,7 +215,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
   await w.begin();
   if (anyLive) armRescue(task, sink, () => w.tracks.size && sink.saveCopy(name, w.build()));
   let missing = 0;
-  await pool(task, jobs(), load, async ({ src, seg }, v) => {
+  const mux = async ({ src, seg }, v) => {
     seg.p = null;
     task.done++;
     if (!v) {
@@ -234,11 +245,12 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       src.grp = seg.grp;
     }
     for (const b of got) await w.addBatch(src.key, keepKinds(b, src.accept), seg.off ?? src.shift ?? 0);
-  });
+  };
+  await run(mux, () => w.tracks.size > 0);
   for (const src of sources)
     if (src.dem) for (const b of src.dem.flush()) await w.addBatch(src.key, keepKinds(b, src.accept), src.shift || 0);
   if (missing)
-    task.warn = L(
+    task.warn ||= L(
       `${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`,
       `${missing} ${missing === 1 ? 'segment was' : 'segments were'} missing on the server, so the file may have short gaps.`,
     );

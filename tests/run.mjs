@@ -47,9 +47,21 @@ function serve(req, res, cdn) {
     const n = Math.min(5, 2 + Math.floor((Date.now() - from) / 1500));
     const first = Math.max(0, n - 3);
     let t = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${first}\n`;
-    for (let i = first; i < n; i++) t += `#EXTINF:4,\n/ts/s${i}.ts\n`;
+    const bad = u.searchParams.has('bozuk'); // şifreli yayında üçüncü parça çözülemez
+    if (bad) t += '#EXT-X-KEY:METHOD=AES-128,URI="/aes/k.key"\n';
+    for (let i = first; i < n; i++) t += `#EXTINF:4,\n${bad ? (i === 2 ? '/bozuk.ts' : `/aes/s${i}.ts`) : `/ts/s${i}.ts`}\n`;
     res.writeHead(200, { 'content-type': MIME.m3u8 });
     return res.end(t);
+  }
+  if (u.pathname === '/bozuk.ts') {
+    res.writeHead(200, { 'content-type': MIME.ts });
+    return res.end(Buffer.alloc(1000, 7));
+  }
+  // Süre yıl ve ay alanlarıyla yazılmış (Azure Media Services biçimi)
+  if (u.pathname === '/dash/uzun.mpd') {
+    const mpd = fs.readFileSync(path.join(media, 'dash/m.mpd'), 'utf8').replace(/"PT(?=[\d.]+S")/g, '"P0Y0M0DT0H0M');
+    res.writeHead(200, { 'content-type': MIME.mpd });
+    return res.end(mpd);
   }
   // Boyutu bildirilmeyen, kendiliğinden bitmeyen yayın
   if (u.pathname === '/canli') {
@@ -158,6 +170,8 @@ PAGES['olcek.html'] =
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
 PAGES['live-donan.html'] = get('/live.m3u8?donan');
+PAGES['live-bozuk.html'] = get('/live.m3u8?bozuk');
+PAGES['dash-uzun.html'] = get('/dash/uzun.mpd');
 PAGES['live-gizli.html'] = get('/live.m3u8?gizli');
 
 // ── Tarayıcı ──
@@ -334,6 +348,7 @@ test('hls-sahte-png', media1('png.html', 'hls'));
 test('hls-hevc-ham', media1('hevc.html', 'hls', { sync: false }));
 test('dash-sablon', media1('dash.html', 'dash'));
 test('dash-zaman-cizelgesi', media1('dasht.html', 'dash'));
+test('dash-uzun-sure-bicimi', media1('dash-uzun.html', 'dash'));
 test('dash-tek-dosya', media1('one.html', 'dash'));
 test('dash-trusted-types-csp', media1('dash.html?tt', 'dash'));
 test('dash-webm-vp9-opus', media1('webm.html', 'dash'));
@@ -351,6 +366,36 @@ test('hls-canli', async (id) => {
   const r = verify(f);
   assert(!r.bad.length, r.bad.join('; '));
   return r.info;
+});
+test('hls-canli-bozuk-parca', async (id) => {
+  const p = await open('live-bozuk.html');
+  await waitItem(p, 'hls');
+  const { f } = await grab(p, id, dl('hls'));
+  const r = verify(f, { dur: 8, frames: 200 });
+  assert(!r.bad.length, r.bad.join('; '));
+  const t = await p.evaluate(() => ({ status: __vy.tasks[0].status, warn: __vy.tasks[0].warn, retry: !!__vy.tasks[0].retry }));
+  assert(t.status === 'done' && /yarıda kesildi/.test(t.warn) && !t.retry, JSON.stringify(t));
+  return r.info;
+});
+test('canli-duraklayinca-devam', async () => {
+  const p = await open('live.html');
+  await waitItem(p, 'hls');
+  const acts = await p.evaluate(async () => {
+    void __vy.download([...__vy.items.values()][0], false);
+    await new Promise((r) => setTimeout(r, 1000));
+    const t = __vy.tasks[0],
+      names = () => [...__vy.ui.taskView(t).querySelectorAll('.act button')].map((b) => b.textContent);
+    const run = names();
+    t.pause('Ağ hatası. “Devam” ile yeniden dene.');
+    const paused = names();
+    [...__vy.ui.taskView(t).querySelectorAll('.act button')].find((b) => b.textContent === 'Devam')?.click();
+    const res = { run, paused, status: t.status };
+    t.cancel();
+    return res;
+  });
+  assert(acts.run.join() === 'Bitir ve kaydet,İptal' && acts.paused.join() === 'Devam,Bitir ve kaydet,İptal', JSON.stringify(acts));
+  assert(acts.status === 'run', acts.status);
+  await p.context().close();
 });
 // Sonu gelmeyen doğrudan yayın: "Bitir ve kaydet" o ana kadar geleni dosyaya yazar.
 const liveUrl = (q, host = 'localhost:8801') => `http://${host}/canli?${q}`;

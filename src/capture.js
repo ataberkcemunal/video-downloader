@@ -3,7 +3,7 @@ import { L, W } from './core/env.js';
 import { watchIdle } from './core/idle.js';
 import { armRescue } from './core/rescue.js';
 import { media } from './core/media-elements.js';
-import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
+import { BlobSink, cutWarning, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { steadySleep } from './core/timer.js';
 import { AbortedError, DrmError, fmtTime, nextId, sleep, wrap } from './core/util.js';
 import { view } from './core/view.js';
@@ -332,10 +332,7 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
     } catch (e) {
       // Uzun kayıt tek bozuk parça yüzünden kaybolmasın.
       if (!live || !wrote || e instanceof AbortedError || e instanceof DrmError) throw e;
-      task.warn = L(
-        `Kayıt yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
-        `Recording was cut off (${e.message}). The part recorded so far was saved.`,
-      );
+      task.warn = cutWarning(e);
     }
     task.rescue = null;
     if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');

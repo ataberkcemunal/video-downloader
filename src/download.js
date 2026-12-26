@@ -1,5 +1,6 @@
 import { cat, u64, zeros } from './core/bytes.js';
 import { L, aes } from './core/env.js';
+import { armRescue } from './core/rescue.js';
 import { getText, probe, request } from './core/net.js';
 import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { pool } from './core/tasks.js';
@@ -172,6 +173,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       s.name = `${base}${i ? L('.ses', '.audio') : ''}.${ext[s.type] || 'ts'}`;
     });
     task.warn = rawWarning(sources.length);
+    if (anyLive) armRescue(task, sink, () => sources.forEach((s) => s.sink.saveCopy(s.name)));
     await pool(task, jobs(), load, async ({ src, seg }, v) => {
       seg.p = null;
       task.done++;
@@ -183,12 +185,14 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       const skip = src.type === 'ts' ? Math.max(0, tsStart(v.data)) : 0;
       await src.sink.write(v.data.subarray(skip));
     });
+    task.rescue = null;
     for (const s of sources) await s.sink.close(s.name, mimeOf(s.name.split('.').pop()));
     return;
   }
 
   const w = new Mp4Writer(sink);
   await w.begin();
+  if (anyLive) armRescue(task, sink, () => w.tracks.size && sink.saveCopy(name, w.build()));
   let missing = 0;
   await pool(task, jobs(), load, async ({ src, seg }, v) => {
     seg.p = null;
@@ -228,6 +232,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       `${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`,
       `${missing} ${missing === 1 ? 'segment was' : 'segments were'} missing on the server, so the file may have short gaps.`,
     );
+  task.rescue = null;
   task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
   const { duration } = await w.finish();
   task.note = fmtTime(duration);
@@ -342,6 +347,11 @@ export async function downloadLive(task, url, sink, name, referer, ctype) {
     } else return;
     head = [];
   };
+  const rawName = () => name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
+  armRescue(task, sink, () => {
+    if (w) sink.saveCopy(name, w.build());
+    else if (raw) sink.saveCopy(rawName());
+  });
   const feed = async (chunk) => {
     await task.gate();
     if (raw) await sink.write(chunk);
@@ -363,6 +373,7 @@ export async function downloadLive(task, url, sink, name, referer, ctype) {
   }
   if (!size) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
   task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+  task.rescue = null;
   if (!w && !raw) await start(null, true);
   else if (w) for (const b of dem.flush()) await w.addBatch('v', b);
   if (w) {
@@ -371,7 +382,7 @@ export async function downloadLive(task, url, sink, name, referer, ctype) {
   } else {
     task.note = '';
     task.warn ||= rawWarning(1);
-    name = name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
+    name = rawName();
   }
   await sink.close(name, mimeOf(name.split('.').pop()));
 }

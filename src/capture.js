@@ -1,5 +1,6 @@
 import { rd32, tag4 } from './core/bytes.js';
 import { L, W } from './core/env.js';
+import { armRescue } from './core/rescue.js';
 import { media } from './core/media-elements.js';
 import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { steadySleep } from './core/timer.js';
@@ -289,6 +290,13 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
       w = new Mp4Writer(sink);
       await w.begin();
     }
+    const rawFiles = () =>
+      [...outs].map(([r, out], i) => ({ out, file: name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`) }));
+    if (live)
+      armRescue(task, sink, () => {
+        if (raw) for (const { out, file } of rawFiles()) out.saveCopy(file);
+        else if (wrote) sink.saveCopy(name, w.build());
+      });
     const gap = L(
       'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
       'Part of the recording may be missing because the capture memory was full.',
@@ -317,15 +325,12 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
         `Recording was cut off (${e.message}). The part recorded so far was saved.`,
       );
     }
+    task.rescue = null;
     if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
     if (raw) {
       task.note = '';
       task.warn ||= rawWarning(outs.size);
-      let i = 0;
-      for (const [r, out] of outs) {
-        const file = name.replace(/\.[^.]+$/, `${i++ ? `.${i}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
-        await out.close(file, mimeOf(file.split('.').pop()));
-      }
+      for (const { out, file } of rawFiles()) await out.close(file, mimeOf(file.split('.').pop()));
       return;
     }
     for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
@@ -431,6 +436,7 @@ export async function recordElement(task, v, sink, name, mime) {
     rec.onstop = r;
   });
   task.live = true;
+  armRescue(task, sink, () => sink.saveCopy(name));
   rec.start(1000);
   v.addEventListener('ended', () => task.finishEarly(), { once: true });
   await Promise.race([task.stopP, ended]);
@@ -438,6 +444,7 @@ export async function recordElement(task, v, sink, name, mime) {
   await ended;
   if (!own) stream.getTracks().forEach((t) => t.stop());
   await chain;
+  task.rescue = null;
   if (task.signal.aborted) throw new AbortedError();
   await sink.close(name, mimeOf(name.split('.').pop()));
 }

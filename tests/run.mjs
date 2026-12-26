@@ -169,10 +169,17 @@ const src = fs
 const shim = `(()=>{const unsafeWindow=window;const GM_info=window.__store?.info;const GM_getValue=(k,d)=>k==='frameKey'?[...Array(32).keys()]:(window.__store?.[k]??d),GM_setValue=(k,v)=>{(window.__store??={})[k]=v},GM_registerMenuCommand=(t,f)=>{(window.__menu??=[]).push([t,f])},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
 const GM_xmlhttpRequest=(o)=>{let dead=false;if(o.responseType==='stream')(window.__streams??=[]).push(o.url);window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,responseText:new TextDecoder().decode(b),readyState:4};if(o.responseType==='stream'){o.onloadstart({...x,response:new Blob([b]).stream()});return}o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
 ${src}\n})();`;
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+const launch = { channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] };
+const browser = await chromium.launch(launch);
+const until = async (ok, ms = 10000) => {
+  for (const end = Date.now() + ms; !ok();) {
+    if (Date.now() > end) throw new Error('süre doldu');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
 
-async function open(page, locale = 'tr-TR', store = null) {
-  const ctx = await browser.newContext({ acceptDownloads: true, locale });
+async function open(page, locale = 'tr-TR', store = null, own = null) {
+  const ctx = own || (await browser.newContext({ acceptDownloads: true, locale }));
   if (store)
     await ctx.addInitScript((x) => {
       window.__store = x;
@@ -816,6 +823,107 @@ for (const [id, page, manual] of [
     const r = verify(f);
     assert(!r.bad.length, `${r.bad.join('; ')} | ${p.errs}`);
     return `${r.info} ${JSON.stringify(left)}`;
+  });
+}
+// Canlı kayıt sürerken sayfa kapanır ya da yenilenirse o ana kadarki bölüm iner.
+for (const [id, page, start, act] of [
+  ['oynatici-yenileme', 'hlsjs.html', 'pin', 'reload'],
+  ['oynatici-kapatma', 'hlsjs.html', 'pin', 'close'],
+  ['hls', 'live.html', 'hls', 'close'],
+  ['dogrudan', 'bos.html', 'direct', 'close'],
+  ['gercek-zamanli', 'kayit.html', 'pin', 'reload'],
+  ['vazgecme', 'hlsjs.html', 'pin', 'stay'],
+]) {
+  test(`kapanista-${id}`, async (name) => {
+    const dir = path.join(out, `${name}-inen`);
+    fs.mkdirSync(dir, { recursive: true });
+    const own =
+      act !== 'stay' &&
+      (await chromium.launchPersistentContext(path.join(out, `${name}-profil`), {
+        ...launch,
+        acceptDownloads: true,
+        locale: 'tr-TR',
+        downloadsPath: dir,
+      }));
+    if (own) await own.newPage(); // son sekme kapanınca tarayıcı kapanmasın
+    const p = await open(page, 'tr-TR', null, own);
+    p.on('dialog', (d) => (act === 'stay' ? d.dismiss() : d.accept()));
+    await p.setViewportSize({ width: 900, height: 700 });
+    if (start === 'direct') await addLive(p, liveUrl('f=h264-opus.mkv'));
+    if (page === 'hlsjs.html') await p.evaluate(() => Object.defineProperty(v, 'duration', { get: () => Infinity }));
+    if (start === 'pin') {
+      await p.waitForFunction(() => v.readyState >= 2);
+      await p.waitForTimeout(600);
+      const b = await hoverPin(p, 'v');
+      await p.mouse.click(b.x + 20, b.y + 18);
+    } else {
+      await waitItem(p, start);
+      await p.mouse.click(5, 5);
+      p.evaluate((t) => {
+        __vy.download(
+          [...__vy.items.values()].find((x) => x.type === t),
+          false,
+        );
+      }, start);
+    }
+    await p.waitForFunction(() => __vy.tasks[0]?.live);
+    await p.waitForTimeout(3000);
+    const f = path.join(out, `${name}.${start === 'pin' && page === 'kayit.html' ? 'bin' : 'mp4'}`);
+    if (act === 'stay') {
+      const wait = p.waitForEvent('download', { timeout: 15000 });
+      p.reload().catch(() => {});
+      await (await wait).saveAs(f);
+    } else {
+      // Kapanan sayfanın indirme olayı Playwright'a her zaman ulaşmaz; diske inen dosyaya bakılır.
+      if (act === 'close') await p.close({ runBeforeUnload: true });
+      else p.reload().catch(() => {});
+      const files = () => fs.readdirSync(dir).filter((x) => fs.statSync(path.join(dir, x)).size > 1000);
+      await until(() => files().length);
+      await new Promise((r) => setTimeout(r, 500));
+      fs.copyFileSync(path.join(dir, files()[0]), f);
+    }
+    const n = +sh('ffprobe', [
+      '-v',
+      'error',
+      '-count_packets',
+      '-select_streams',
+      'v',
+      '-show_entries',
+      'stream=nb_read_packets',
+      '-of',
+      'csv=p=0',
+      f,
+    ]).stdout.split(/\s/)[0];
+    const err = sh('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      f,
+      '-fps_mode',
+      'passthrough',
+      '-enc_time_base',
+      '1:90000',
+      '-f',
+      'null',
+      '-',
+    ]).stderr.trim();
+    assert(!err && n > 40, `${n} kare ${err}`);
+    if (act === 'stay') {
+      await p.waitForTimeout(900);
+      const s = await p.evaluate(() => [__vy.tasks[0].status, __vy.ui.wrap.textContent.includes('kayıt sürüyor')]);
+      assert(s[0] === 'run' && s[1], JSON.stringify(s));
+      const { f: f2 } = await grab(p, `${name}-devam`, async (q) => {
+        await q.evaluate(() => {
+          v.playbackRate = 4;
+          v.play();
+        });
+        await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 30000 });
+      });
+      const r = verify(f2);
+      assert(!r.bad.length, r.bad.join('; '));
+    }
+    await p.context().close();
+    return `${n} kare`;
   });
 }
 // Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.

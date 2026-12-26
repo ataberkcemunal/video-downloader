@@ -29,6 +29,29 @@
 (function () {
   'use strict';
 
+  /**
+   * Sayfanın gerçek penceresi; betik yöneticisi yalıtılmış bir `window` verebilir.
+   * @type {any}
+   */
+  const W = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+  const IS_TOP = W === W.top;
+  const HOST = location.hostname;
+  const TURKISH = /^tr\b/i.test(navigator.language);
+  const L = (tr, en) => (TURKISH ? tr : en);
+
+  // Sayfa bu işlevleri sonradan değiştirebilir; özgün hâllerini baştan sakla.
+  const nativeFetch = W.fetch.bind(W);
+  const nativeCreateURL = W.URL.createObjectURL.bind(W.URL);
+  const nativeRevokeURL = W.URL.revokeObjectURL.bind(W.URL);
+  /** Yalnızca güvenli bağlamlarda (HTTPS, localhost) vardır. */
+  const subtle = W.crypto?.subtle;
+  const aes = subtle && {
+    importKey: subtle.importKey.bind(subtle),
+    encrypt: subtle.encrypt.bind(subtle),
+    decrypt: subtle.decrypt.bind(subtle),
+    random: W.crypto.getRandomValues.bind(W.crypto),
+  };
+
   const u16 = (n) => [(n >>> 8) & 255, n & 255];
   const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
   const u64 = (n) => [...u32(Math.floor(n / 4294967296)), ...u32(n % 4294967296)];
@@ -54,63 +77,6 @@
     return cat([u32(body.length + 8), str(type), body]);
   };
   const zeros = (n) => new Uint8Array(n);
-
-  /**
-   * Sayfanın gerçek penceresi; betik yöneticisi yalıtılmış bir `window` verebilir.
-   * @type {any}
-   */
-  const W = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-  const IS_TOP = W === W.top;
-  const HOST = location.hostname;
-  const TURKISH = /^tr\b/i.test(navigator.language);
-  const L = (tr, en) => (TURKISH ? tr : en);
-
-  // Sayfa bu işlevleri sonradan değiştirebilir; özgün hâllerini baştan sakla.
-  const nativeFetch = W.fetch.bind(W);
-  const nativeCreateURL = W.URL.createObjectURL.bind(W.URL);
-  const nativeRevokeURL = W.URL.revokeObjectURL.bind(W.URL);
-  /** Yalnızca güvenli bağlamlarda (HTTPS, localhost) vardır. */
-  const subtle = W.crypto?.subtle;
-  const aes = subtle && {
-    importKey: subtle.importKey.bind(subtle),
-    encrypt: subtle.encrypt.bind(subtle),
-    decrypt: subtle.decrypt.bind(subtle),
-    random: W.crypto.getRandomValues.bind(W.crypto),
-  };
-
-  /** Zayıf başvurulu küme: sayfanın bıraktığı öğeler bellekte tutulmaz. */
-  class WeakRefSet {
-    constructor() {
-      this.refs = new Set();
-      this.known = new WeakSet();
-    }
-    add(x) {
-      if (!this.known.has(x)) {
-        this.known.add(x);
-        this.refs.add(new WeakRef(x));
-      }
-    }
-    values() {
-      const out = [];
-      for (const ref of this.refs) {
-        const x = ref.deref();
-        if (x) out.push(x);
-        else this.refs.delete(ref);
-      }
-      return out;
-    }
-  }
-  const shadowRoots = new WeakRefSet();
-  const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
-  /** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
-  const encrypted = new WeakSet();
-  const media = () => [
-    ...new Set(
-      [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]
-        .flatMap((r) => [...r.querySelectorAll('video,audio')])
-        .concat(extraMedia.values()),
-    ),
-  ];
 
   // Bellek hedefi: parçaları Blob'a çevirir; Chrome büyük Blob'ları diske taşır.
   class BlobSink {
@@ -141,6 +107,13 @@
     async close(name, mime) {
       this.flush();
       saveBlob(new Blob([this.head || zeros(0), ...this.blobs], { type: mime }), name);
+    }
+    /** O ana kadar yazılanın kopyasını beklemeden indirir; yazma sürebilir. */
+    saveCopy(name, tail = null) {
+      if (!this.head) return;
+      const head = this.head.slice();
+      if (tail) head.set(tail.patch, tail.at);
+      saveBlob(new Blob([head, ...this.blobs, ...this.pend, ...(tail ? [tail.moov] : [])], { type: mimeOf(name.split('.').pop()) }), name);
     }
     async abort() {
       this.head = null;
@@ -223,6 +196,40 @@
     a.click();
     a.remove();
     setTimeout(() => nativeRevokeURL(url), 120000);
+  }
+
+  // Tarayıcıda Public Suffix List'e erişilemez; çerez kararını veren bu kural bilerek temkinlidir.
+  const SECOND_LEVEL = /^(ac|bel|biz|co|com|dr|edu|gen|gob|gouv|gov|go|info|k12|ltd|me|mil|name|ne|net|nhs|nom|or|org|plc|pol|sch|web)$/;
+  /** Alt alanları farklı kişilere ait barındırma hizmetleri */
+  const SHARED_HOSTS =
+    /(?:^|\.)(github\.io|gitlab\.io|pages\.dev|workers\.dev|r2\.dev|vercel\.app|netlify\.app|web\.app|firebaseapp\.com|herokuapp\.com|blogspot\.com|wordpress\.com|cloudfront\.net|amazonaws\.com|azurewebsites\.net|windows\.net|appspot\.com|fly\.dev|onrender\.com|b-cdn\.net|glitch\.me|repl\.co|surge\.sh|ngrok\.io)$/;
+  const isIp = (host) => host.includes(':') || /^\d+(\.\d+){3}$/.test(host);
+
+  /** Kayıtlı alan adı: `cdn.site.com.tr` → `site.com.tr`. IP adresleri ve ortak barındırmalar bölünmez. */
+  function siteOf(host) {
+    if (isIp(host) || SHARED_HOSTS.test(host)) return host;
+    const parts = host.split('.');
+    const n = parts.length > 2 && parts.at(-1).length === 2 && SECOND_LEVEL.test(parts.at(-2)) ? 3 : 2;
+    return parts.slice(-n).join('.');
+  }
+  const sameSite = (a, b) => siteOf(a) === siteOf(b);
+
+  /** Modem, NAS, localhost gibi yalnızca kullanıcının ağından erişilen adresler */
+  function isPrivateHost(host) {
+    const h = host.replace(/^\[|\]$/g, '');
+    if (h === 'localhost' || /\.(localhost|local|internal|lan|home|home\.arpa)$/.test(h)) return true;
+    if (h.includes(':')) return h === '::' || h === '::1' || /^(f[cd]|fe[89ab])/i.test(h) || /^::ffff:/i.test(h);
+    if (!isIp(h)) return !h.includes('.');
+    const [a, b] = h.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
   }
 
   class DrmError extends Error {
@@ -345,6 +352,480 @@
   let lastId = 0;
   const nextId = () => ++lastId;
 
+  const route = {}; // origin → son başarılı yöntem
+  const parseHeaders = (s) => {
+    const o = {};
+    for (const l of (s || '').split(/\r?\n/)) {
+      const i = l.indexOf(':');
+      if (i > 0) o[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim();
+    }
+    return o;
+  };
+
+  /** Yanıt gövdesini okur; `onChunk` varsa parçaları ona verir, yoksa biriktirip döndürür. */
+  async function pump(body, o) {
+    const rd = body.getReader(),
+      parts = [];
+    let sinkFailed = false;
+    try {
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        o.onBytes?.(value.length);
+        if (!o.onChunk) parts.push(value);
+        else
+          try {
+            await o.onChunk(value);
+          } catch (e) {
+            sinkFailed = true;
+            throw e;
+          }
+      }
+    } catch (e) {
+      rd.cancel().catch(() => {});
+      if (o.signal?.aborted) throw new AbortedError();
+      if (o.onChunk && sinkFailed) throw e;
+      throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
+    }
+    return parts.length === 1 ? parts[0] : cat(parts);
+  }
+
+  async function viaPage(url, o, credentials) {
+    let r;
+    try {
+      r = await nativeFetch(url, { credentials, signal: o.signal, headers: o.range ? { Range: `bytes=${o.range[0]}-${o.range[1]}` } : {} });
+    } catch {
+      if (o.signal?.aborted) throw new AbortedError();
+      throw new HttpError(0);
+    }
+    if (!r.ok) {
+      r.body?.cancel().catch(() => {});
+      throw new HttpError(r.status);
+    }
+    const headers = Object.fromEntries(r.headers);
+    if (o.headOnly) {
+      r.body?.cancel().catch(() => {});
+      return { status: r.status, headers };
+    }
+    if (!r.body) return { status: r.status, headers, data: new Uint8Array(await r.arrayBuffer()) };
+    return { status: r.status, headers, data: await pump(r.body, o) };
+  }
+  function viaGM(url, o) {
+    return new Promise((res, rej) => {
+      const headers = { Referer: o.referer || location.href };
+      if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
+      let seen = 0,
+        done = false,
+        reading = false,
+        req = null;
+      const finish = (fn, v) => {
+        if (done) return;
+        done = true;
+        o.signal?.removeEventListener('abort', stop);
+        fn(v);
+      };
+      const stop = () => {
+        finish(rej, new AbortedError());
+        req?.abort?.();
+      };
+      const early = (r) => {
+        if (!o.headOnly || done || !(r.readyState >= 2) || !r.status) return;
+        if (r.status >= 400) finish(rej, new HttpError(r.status));
+        else finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders) });
+        setTimeout(() => req?.abort?.(), 0);
+      };
+      // Sonsuz yayında `onload` hiç gelmez; Tampermonkey gövdeyi akış olarak verir.
+      const live = (r) => {
+        if (!o.stream || reading || done || typeof r.response?.getReader !== 'function') return;
+        if (r.status >= 400) {
+          finish(rej, new HttpError(r.status));
+          req?.abort?.();
+          return;
+        }
+        reading = true;
+        pump(r.response, o).then(
+          (data) => finish(res, { status: r.status || 200, headers: parseHeaders(r.responseHeaders), data }),
+          (e) => finish(rej, e),
+        );
+      };
+      if (o.signal?.aborted) return stop();
+      o.signal?.addEventListener('abort', stop);
+      req = GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        headers,
+        responseType: o.stream ? 'stream' : 'arraybuffer',
+        timeout: o.long ? 0 : 60000,
+        // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
+        anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
+        onloadstart: live,
+        onreadystatechange: (r) => {
+          early(r);
+          live(r);
+        },
+        onprogress: (e) => {
+          early(e);
+          if (!done && !o.stream && e.loaded > seen) {
+            o.onBytes?.(e.loaded - seen);
+            seen = e.loaded;
+          }
+        },
+        onload: (r) => {
+          live(r);
+          if (reading) return;
+          if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
+          const data = r.response ? new Uint8Array(r.response) : zeros(0);
+          if (data.length > seen) o.onBytes?.(data.length - seen);
+          finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
+        },
+        onerror: () => reading || finish(rej, new HttpError(0)),
+        ontimeout: () => finish(rej, new HttpError(0)),
+        onabort: () => finish(rej, new AbortedError()),
+      });
+    });
+  }
+  const METHODS = { page: (u, o) => viaPage(u, o, 'same-origin'), cred: (u, o) => viaPage(u, o, 'include'), gm: viaGM };
+  async function request(url, o = {}) {
+    if (!isHttp(url)) throw new Error(L('Geçersiz adres', 'Invalid address'));
+    const org = originOf(url);
+    let order = org === location.origin ? ['page', 'gm'] : ['page', 'cred', 'gm'];
+    if (location.protocol === 'https:' && url.startsWith('http:')) order = ['gm'];
+    if (o.prefer) order = [o.prefer, ...order.filter((m) => m !== o.prefer)];
+    else if (route[org]) order = [route[org], ...order.filter((m) => m !== route[org])];
+    // CORS'u aşan istek, sayfanın kendisinin ulaşamayacağı yerel ağ cihazlarına yönlendirilemesin.
+    if (isPrivateHost(hostOf(url)) && !isPrivateHost(location.hostname)) order = order.filter((m) => m !== 'gm');
+    let err = new HttpError(0);
+    for (const m of order) {
+      try {
+        const r = await METHODS[m](url, o);
+        if (!o.prefer) route[org] = m;
+        return r;
+      } catch (e) {
+        if (!(e instanceof HttpError)) throw e;
+        if (e.status) err = e;
+        if ([404, 410, 416, 429].includes(e.status) || e.status >= 500) break;
+      }
+    }
+    throw err;
+  }
+  const getText = async (url, o) => new TextDecoder().decode((await request(url, o)).data);
+
+  async function probe(url, referer, signal) {
+    let best = null;
+    for (const prefer of originOf(url) === location.origin ? ['page', 'gm'] : ['gm', 'page']) {
+      try {
+        const r = await request(url, { prefer, range: [0, 0], headOnly: true, referer, signal });
+        const total = +(/\/(\d+)$/.exec(r.headers['content-range'] || '') || [])[1] || 0;
+        const res = {
+          ranged: r.status === 206 && total > 0,
+          size: total || (r.status === 200 ? +r.headers['content-length'] || 0 : 0),
+          type: (r.headers['content-type'] || '').split(';')[0],
+        };
+        if (res.ranged) return res;
+        best = best && best.size ? best : res;
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+      }
+    }
+    return best || { ranged: false, size: 0, type: '' };
+  }
+
+  /**
+   * Çekirdek modüller arayüzü tanımaz; değişikliği buradan bildirir.
+   * Gerçek işlevleri açılışta `main.js` bağlar.
+   */
+  const view = { changed() {}, toast(_message) {}, forget(_key) {} };
+
+  const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
+  const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
+
+  function clampSetting(k, value) {
+    const [min, max] = LIMITS[k];
+    return Math.min(max, Math.max(min, Math.round(Number(value)) || DEFAULTS[k]));
+  }
+  /** Depodaki kayıt eski ya da bozuk olabilir; türü tutmayan alan varsayılana döner. */
+  function load$1() {
+    const raw = GM_getValue('settings', null) || {},
+      out = { ...DEFAULTS };
+    for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
+    for (const k of Object.keys(LIMITS)) out[k] = clampSetting(k, out[k]);
+    out.disabled = Array.isArray(out.disabled) ? out.disabled.filter((x) => typeof x === 'string') : [];
+    return out;
+  }
+  const settings = load$1();
+  /** Yalnızca değişen alanı yazar; başka sekmede yapılan ayar ezilmez. */
+  function saveSetting(patch) {
+    GM_setValue('settings', { ...load$1(), ...patch });
+    Object.assign(settings, patch);
+  }
+  const setDisabled = (host, off) => {
+    const list = load$1().disabled.filter((x) => x !== host);
+    saveSetting({ disabled: off ? [...list, host] : list });
+  };
+
+  /** @type {Task[]} */
+  const tasks = [];
+  class Task {
+    /** @type {'run'|'pause'|'done'|'err'|'cancel'} */
+    status = 'run';
+    done = 0;
+    total = 0;
+    bytes = 0;
+    /** İndirilecek dosyanın bilinen boyutu */
+    size = 0;
+    note = '';
+    warn = '';
+    /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
+    live = false;
+    stopped = false;
+    started = Date.now();
+    endedAt = 0;
+    ac = new AbortController();
+    /** @type {[number, number][]} Hız hesabı için son saniyelerin [an, bayt] kaydı */
+    log = [];
+    /** @type {(() => void)[]} */
+    waiters = [];
+    /** @type {WeakRef<HTMLVideoElement> | null} Görevin ait olduğu video */
+    el = null;
+    /** @type {(() => Promise<any>) | null} */
+    retry = null;
+    /** @type {Map<string, Promise<CryptoKey>> | null} AES anahtarları */
+    keys = null;
+    /** @type {(() => void) | null} Sayfa kapanırken kaydı indirir */
+    rescue = null;
+    /** @type {HTMLElement | null} Arayüzdeki satırı */
+    box = null;
+    stopR = () => {};
+    constructor(title) {
+      this.title = title;
+      /** @type {Promise<any>} */
+      this.stopP = new Promise((r) => {
+        this.stopR = () => r(undefined);
+      });
+      tasks.unshift(this);
+      view.changed();
+    }
+    get signal() {
+      return this.ac.signal;
+    }
+    get active() {
+      return this.status === 'run' || this.status === 'pause';
+    }
+    pause(note = '') {
+      if (this.status === 'run') {
+        this.status = 'pause';
+        this.note = note;
+      }
+      view.changed();
+    }
+    resume() {
+      if (this.status === 'pause') {
+        this.status = 'run';
+        this.note = '';
+      }
+      this.waiters.splice(0).forEach((f) => f());
+      view.changed();
+    }
+    cancel() {
+      if (!this.active) return;
+      this.status = 'cancel';
+      this.ac.abort();
+      this.stopR();
+      this.resume();
+    }
+    /** Erken bitir: o ana kadar ineni dosyaya yaz. */
+    finishEarly() {
+      this.stopped = true;
+      this.stopR();
+      this.resume();
+    }
+    async gate() {
+      while (this.status === 'pause') await new Promise((r) => this.waiters.push(() => r(undefined)));
+      if (this.signal.aborted) throw new AbortedError();
+    }
+    addBytes(n) {
+      this.bytes += n;
+      const t = Date.now();
+      this.log.push([t, n]);
+      while (this.log.length && t - this.log[0][0] > 4000) this.log.shift();
+    }
+    get speed() {
+      const t = Date.now();
+      const a = this.log.filter((x) => t - x[0] < 4000);
+      return a.length ? a.reduce((s, x) => s + x[1], 0) / Math.max(1, Math.min(4, (t - this.started) / 1000)) : 0;
+    }
+    /** Yeniden denemeli istek; ısrarla başarısızsa görevi duraklatır, "Devam" ile kaldığı yerden sürer. */
+    async get(url, o = {}) {
+      for (let i = 0; ; i++) {
+        await this.gate();
+        let got = 0;
+        try {
+          const r = await request(url, {
+            ...o,
+            signal: this.signal,
+            onBytes: (n) => {
+              got += n;
+              this.addBytes(n);
+            },
+          });
+          if (o.range && r.status === 206 && o.exact && r.data.length !== o.range[1] - o.range[0] + 1) throw new HttpError(0);
+          if (o.range && r.status === 200) {
+            if (r.data.length <= o.range[1]) throw new HttpError(0);
+            r.data = r.data.subarray(o.range[0], o.range[1] + 1);
+          }
+          return r.data;
+        } catch (e) {
+          this.bytes -= got;
+          if (!(e instanceof HttpError)) throw e;
+          if (e.status === 403 || e.status === 401) delete route[originOf(url)];
+          if (o.optional && (e.status === 404 || e.status === 410)) return null;
+          if (this.stopped || this.signal.aborted) throw new AbortedError();
+          if (i < 4) {
+            await Promise.race([sleep(400 * 2 ** i), this.stopP]);
+            continue;
+          }
+          this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
+          i = -1;
+        }
+      }
+    }
+  }
+
+  /** İşleri n paralel yürütür, sonuçları sırayla tüketir. */
+  async function pool(task, gen, work, consume) {
+    const q = [];
+    let active = 0,
+      ended = false,
+      over = false,
+      genErr = null,
+      waiters = [];
+    const notify = () => {
+      const w = waiters;
+      waiters = [];
+      w.forEach((f) => f());
+    };
+    const halted = () => over || task.stopped || task.signal.aborted;
+    const changed = () => Promise.race([new Promise((r) => waiters.push(r)), task.stopP]);
+    const n = Math.max(1, settings.threads);
+    (async () => {
+      for await (const job of gen) {
+        while ((active >= n || q.length >= n * 3) && !halted()) await changed();
+        if (halted()) break;
+        active++;
+        const slot = { job };
+        slot.p = work(job)
+          .then(
+            (v) => {
+              slot.v = v;
+            },
+            (e) => {
+              slot.e = e;
+            },
+          )
+          .finally(() => {
+            slot.ok = true;
+            active--;
+            notify();
+          });
+        q.push(slot);
+        notify();
+      }
+    })()
+      .catch((e) => {
+        genErr = e;
+      })
+      .finally(() => {
+        ended = true;
+        notify();
+      });
+    try {
+      for (;;) {
+        if (task.signal.aborted) throw new AbortedError();
+        if (q.length) {
+          const s = q[0];
+          if (!s.ok) await Promise.race([s.p, task.stopP]);
+          if (task.signal.aborted) throw new AbortedError();
+          if (!s.ok) return;
+          if (s.e) throw s.e;
+          await consume(s.job, s.v);
+          q.shift();
+          notify();
+        } else if (genErr) throw genErr;
+        else if (ended || task.stopped) return;
+        else await changed();
+      }
+    } finally {
+      over = true;
+      notify();
+    }
+  }
+
+  /**
+   * Canlı kayıt sürerken sayfa kapanırsa o ana kadarki bölümün indirilmesini sağlar. `save` kapanış olayı
+   * içinde çalışır, bu yüzden eşzamanlı olmalıdır; diske yazılan kayıt bu biçimde tamamlanamaz.
+   */
+  function armRescue(task, sink, save) {
+    if (sink instanceof BlobSink) task.rescue = save;
+    else
+      view.toast(
+        L(
+          'Kayıt doğrudan diske yazılıyor. Sayfayı kapatmadan önce “Bitir ve kaydet”i seç, yoksa kayıt kaybolur.',
+          'Recording straight to disk. Choose “Finish and save” before you close the page, or the recording will be lost.',
+        ),
+      );
+  }
+  function rescueAll() {
+    let saved = false;
+    for (const t of tasks)
+      if (t.active && t.rescue)
+        try {
+          t.rescue();
+          saved = true;
+        } catch (e) {
+          console.warn('[Video Yakalayıcı]', e);
+        }
+    // Kullanıcı sayfada kalmayı seçerse çalışır.
+    if (saved)
+      setTimeout(
+        () => view.toast(L('O ana kadarki bölüm indirildi; kayıt sürüyor.', 'The part recorded so far was downloaded. Recording continues.')),
+        500,
+      );
+  }
+
+  /** Zayıf başvurulu küme: sayfanın bıraktığı öğeler bellekte tutulmaz. */
+  class WeakRefSet {
+    constructor() {
+      this.refs = new Set();
+      this.known = new WeakSet();
+    }
+    add(x) {
+      if (!this.known.has(x)) {
+        this.known.add(x);
+        this.refs.add(new WeakRef(x));
+      }
+    }
+    values() {
+      const out = [];
+      for (const ref of this.refs) {
+        const x = ref.deref();
+        if (x) out.push(x);
+        else this.refs.delete(ref);
+      }
+      return out;
+    }
+  }
+  const shadowRoots = new WeakRefSet();
+  const extraMedia = new WeakRefSet(); // DOM'a eklenmeden oynatılan öğeler
+  /** Tarayıcının şifreli (DRM) içerik bildirdiği öğeler */
+  const encrypted = new WeakSet();
+  const media = () => [
+    ...new Set(
+      [document, ...shadowRoots.values().filter((r) => r.host.isConnected)]
+        .flatMap((r) => [...r.querySelectorAll('video,audio')])
+        .concat(extraMedia.values()),
+    ),
+  ];
+
   let worker = null,
     seq = 0;
   const waiting = new Map();
@@ -378,12 +859,6 @@
     });
     return Promise.race([tick, sleep(ms)]).finally(() => waiting.delete(id));
   }
-
-  /**
-   * Çekirdek modüller arayüzü tanımaz; değişikliği buradan bildirir.
-   * Gerçek işlevleri açılışta `main.js` bağlar.
-   */
-  const view = { changed() {}, toast(_message) {}, forget(_key) {} };
 
   // Örnek: { t: dts, d: süre, c: cts farkı, s: boyut, k: anahtar kare, o: dosya konumu, e: tanım no }
   class Mp4Writer {
@@ -454,7 +929,8 @@
       if (tr.kind === 'video') while (hi < a.length && !a[hi].k) hi++;
       tr.samples = a.slice(0, lo).concat(ss, a.slice(hi));
     }
-    async finish() {
+    /** Dosyanın sonunu ve başlık yamasını hazırlar; yazmaya devam edilebilir. */
+    build() {
       const sink = this.sink;
       const tracks = [...this.tracks.values()].filter((t) => {
         if (t.kind === 'video') {
@@ -501,9 +977,19 @@
         zeros(24),
         u32(tracks.length + 1),
       );
-      await sink.write(box('moov', mvhd, ...traks));
-      await sink.patch(this.mdatAt + 8, new Uint8Array(u64(mdatSize)));
-      return { tracks, duration: total / MS };
+      return {
+        tracks,
+        duration: total / MS,
+        moov: box('moov', mvhd, ...traks),
+        at: this.mdatAt + 8,
+        patch: new Uint8Array(u64(mdatSize)),
+      };
+    }
+    async finish() {
+      const { tracks, duration, moov, at, patch } = this.build();
+      await this.sink.write(moov);
+      await this.sink.patch(at, patch);
+      return { tracks, duration };
     }
     trak(t, id, delay, len) {
       const a = t.samples,
@@ -1523,33 +2009,6 @@
       (() => null)
     )();
 
-  const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
-  const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
-
-  function clampSetting(k, value) {
-    const [min, max] = LIMITS[k];
-    return Math.min(max, Math.max(min, Math.round(Number(value)) || DEFAULTS[k]));
-  }
-  /** Depodaki kayıt eski ya da bozuk olabilir; türü tutmayan alan varsayılana döner. */
-  function load$1() {
-    const raw = GM_getValue('settings', null) || {},
-      out = { ...DEFAULTS };
-    for (const k of Object.keys(DEFAULTS)) if (typeof raw[k] === typeof DEFAULTS[k]) out[k] = raw[k];
-    for (const k of Object.keys(LIMITS)) out[k] = clampSetting(k, out[k]);
-    out.disabled = Array.isArray(out.disabled) ? out.disabled.filter((x) => typeof x === 'string') : [];
-    return out;
-  }
-  const settings = load$1();
-  /** Yalnızca değişen alanı yazar; başka sekmede yapılan ayar ezilmez. */
-  function saveSetting(patch) {
-    GM_setValue('settings', { ...load$1(), ...patch });
-    Object.assign(settings, patch);
-  }
-  const setDisabled = (host, off) => {
-    const list = load$1().disabled.filter((x) => x !== host);
-    saveSetting({ disabled: off ? [...list, host] : list });
-  };
-
   // MSE: oynatıcının tarayıcıya verdiği ses/görüntü baytlarını kopyalar.
   /** @type {Capture[]} */
   const mseList = [];
@@ -1830,6 +2289,13 @@
         w = new Mp4Writer(sink);
         await w.begin();
       }
+      const rawFiles = () =>
+        [...outs].map(([r, out], i) => ({ out, file: name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`) }));
+      if (live)
+        armRescue(task, sink, () => {
+          if (raw) for (const { out, file } of rawFiles()) out.saveCopy(file);
+          else if (wrote) sink.saveCopy(name, w.build());
+        });
       const gap = L(
         'Yakalama belleği dolduğu için kaydın bir bölümü eksik olabilir.',
         'Part of the recording may be missing because the capture memory was full.',
@@ -1858,15 +2324,12 @@
           `Recording was cut off (${e.message}). The part recorded so far was saved.`,
         );
       }
+      task.rescue = null;
       if (live) task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
       if (raw) {
         task.note = '';
         task.warn ||= rawWarning(outs.size);
-        let i = 0;
-        for (const [r, out] of outs) {
-          const file = name.replace(/\.[^.]+$/, `${i++ ? `.${i}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
-          await out.close(file, mimeOf(file.split('.').pop()));
-        }
+        for (const { out, file } of rawFiles()) await out.close(file, mimeOf(file.split('.').pop()));
         return;
       }
       for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
@@ -1972,6 +2435,7 @@
       rec.onstop = r;
     });
     task.live = true;
+    armRescue(task, sink, () => sink.saveCopy(name));
     rec.start(1000);
     v.addEventListener('ended', () => task.finishEarly(), { once: true });
     await Promise.race([task.stopP, ended]);
@@ -1979,415 +2443,9 @@
     await ended;
     if (!own) stream.getTracks().forEach((t) => t.stop());
     await chain;
+    task.rescue = null;
     if (task.signal.aborted) throw new AbortedError();
     await sink.close(name, mimeOf(name.split('.').pop()));
-  }
-
-  // Tarayıcıda Public Suffix List'e erişilemez; çerez kararını veren bu kural bilerek temkinlidir.
-  const SECOND_LEVEL = /^(ac|bel|biz|co|com|dr|edu|gen|gob|gouv|gov|go|info|k12|ltd|me|mil|name|ne|net|nhs|nom|or|org|plc|pol|sch|web)$/;
-  /** Alt alanları farklı kişilere ait barındırma hizmetleri */
-  const SHARED_HOSTS =
-    /(?:^|\.)(github\.io|gitlab\.io|pages\.dev|workers\.dev|r2\.dev|vercel\.app|netlify\.app|web\.app|firebaseapp\.com|herokuapp\.com|blogspot\.com|wordpress\.com|cloudfront\.net|amazonaws\.com|azurewebsites\.net|windows\.net|appspot\.com|fly\.dev|onrender\.com|b-cdn\.net|glitch\.me|repl\.co|surge\.sh|ngrok\.io)$/;
-  const isIp = (host) => host.includes(':') || /^\d+(\.\d+){3}$/.test(host);
-
-  /** Kayıtlı alan adı: `cdn.site.com.tr` → `site.com.tr`. IP adresleri ve ortak barındırmalar bölünmez. */
-  function siteOf(host) {
-    if (isIp(host) || SHARED_HOSTS.test(host)) return host;
-    const parts = host.split('.');
-    const n = parts.length > 2 && parts.at(-1).length === 2 && SECOND_LEVEL.test(parts.at(-2)) ? 3 : 2;
-    return parts.slice(-n).join('.');
-  }
-  const sameSite = (a, b) => siteOf(a) === siteOf(b);
-
-  /** Modem, NAS, localhost gibi yalnızca kullanıcının ağından erişilen adresler */
-  function isPrivateHost(host) {
-    const h = host.replace(/^\[|\]$/g, '');
-    if (h === 'localhost' || /\.(localhost|local|internal|lan|home|home\.arpa)$/.test(h)) return true;
-    if (h.includes(':')) return h === '::' || h === '::1' || /^(f[cd]|fe[89ab])/i.test(h) || /^::ffff:/i.test(h);
-    if (!isIp(h)) return !h.includes('.');
-    const [a, b] = h.split('.').map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
-  }
-
-  const route = {}; // origin → son başarılı yöntem
-  const parseHeaders = (s) => {
-    const o = {};
-    for (const l of (s || '').split(/\r?\n/)) {
-      const i = l.indexOf(':');
-      if (i > 0) o[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim();
-    }
-    return o;
-  };
-
-  /** Yanıt gövdesini okur; `onChunk` varsa parçaları ona verir, yoksa biriktirip döndürür. */
-  async function pump(body, o) {
-    const rd = body.getReader(),
-      parts = [];
-    let sinkFailed = false;
-    try {
-      for (;;) {
-        const { done, value } = await rd.read();
-        if (done) break;
-        o.onBytes?.(value.length);
-        if (!o.onChunk) parts.push(value);
-        else
-          try {
-            await o.onChunk(value);
-          } catch (e) {
-            sinkFailed = true;
-            throw e;
-          }
-      }
-    } catch (e) {
-      rd.cancel().catch(() => {});
-      if (o.signal?.aborted) throw new AbortedError();
-      if (o.onChunk && sinkFailed) throw e;
-      throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
-    }
-    return parts.length === 1 ? parts[0] : cat(parts);
-  }
-
-  async function viaPage(url, o, credentials) {
-    let r;
-    try {
-      r = await nativeFetch(url, { credentials, signal: o.signal, headers: o.range ? { Range: `bytes=${o.range[0]}-${o.range[1]}` } : {} });
-    } catch {
-      if (o.signal?.aborted) throw new AbortedError();
-      throw new HttpError(0);
-    }
-    if (!r.ok) {
-      r.body?.cancel().catch(() => {});
-      throw new HttpError(r.status);
-    }
-    const headers = Object.fromEntries(r.headers);
-    if (o.headOnly) {
-      r.body?.cancel().catch(() => {});
-      return { status: r.status, headers };
-    }
-    if (!r.body) return { status: r.status, headers, data: new Uint8Array(await r.arrayBuffer()) };
-    return { status: r.status, headers, data: await pump(r.body, o) };
-  }
-  function viaGM(url, o) {
-    return new Promise((res, rej) => {
-      const headers = { Referer: o.referer || location.href };
-      if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
-      let seen = 0,
-        done = false,
-        reading = false,
-        req = null;
-      const finish = (fn, v) => {
-        if (done) return;
-        done = true;
-        o.signal?.removeEventListener('abort', stop);
-        fn(v);
-      };
-      const stop = () => {
-        finish(rej, new AbortedError());
-        req?.abort?.();
-      };
-      const early = (r) => {
-        if (!o.headOnly || done || !(r.readyState >= 2) || !r.status) return;
-        if (r.status >= 400) finish(rej, new HttpError(r.status));
-        else finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders) });
-        setTimeout(() => req?.abort?.(), 0);
-      };
-      // Sonsuz yayında `onload` hiç gelmez; Tampermonkey gövdeyi akış olarak verir.
-      const live = (r) => {
-        if (!o.stream || reading || done || typeof r.response?.getReader !== 'function') return;
-        if (r.status >= 400) {
-          finish(rej, new HttpError(r.status));
-          req?.abort?.();
-          return;
-        }
-        reading = true;
-        pump(r.response, o).then(
-          (data) => finish(res, { status: r.status || 200, headers: parseHeaders(r.responseHeaders), data }),
-          (e) => finish(rej, e),
-        );
-      };
-      if (o.signal?.aborted) return stop();
-      o.signal?.addEventListener('abort', stop);
-      req = GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        headers,
-        responseType: o.stream ? 'stream' : 'arraybuffer',
-        timeout: o.long ? 0 : 60000,
-        // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
-        anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
-        onloadstart: live,
-        onreadystatechange: (r) => {
-          early(r);
-          live(r);
-        },
-        onprogress: (e) => {
-          early(e);
-          if (!done && !o.stream && e.loaded > seen) {
-            o.onBytes?.(e.loaded - seen);
-            seen = e.loaded;
-          }
-        },
-        onload: (r) => {
-          live(r);
-          if (reading) return;
-          if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
-          const data = r.response ? new Uint8Array(r.response) : zeros(0);
-          if (data.length > seen) o.onBytes?.(data.length - seen);
-          finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
-        },
-        onerror: () => reading || finish(rej, new HttpError(0)),
-        ontimeout: () => finish(rej, new HttpError(0)),
-        onabort: () => finish(rej, new AbortedError()),
-      });
-    });
-  }
-  const METHODS = { page: (u, o) => viaPage(u, o, 'same-origin'), cred: (u, o) => viaPage(u, o, 'include'), gm: viaGM };
-  async function request(url, o = {}) {
-    if (!isHttp(url)) throw new Error(L('Geçersiz adres', 'Invalid address'));
-    const org = originOf(url);
-    let order = org === location.origin ? ['page', 'gm'] : ['page', 'cred', 'gm'];
-    if (location.protocol === 'https:' && url.startsWith('http:')) order = ['gm'];
-    if (o.prefer) order = [o.prefer, ...order.filter((m) => m !== o.prefer)];
-    else if (route[org]) order = [route[org], ...order.filter((m) => m !== route[org])];
-    // CORS'u aşan istek, sayfanın kendisinin ulaşamayacağı yerel ağ cihazlarına yönlendirilemesin.
-    if (isPrivateHost(hostOf(url)) && !isPrivateHost(location.hostname)) order = order.filter((m) => m !== 'gm');
-    let err = new HttpError(0);
-    for (const m of order) {
-      try {
-        const r = await METHODS[m](url, o);
-        if (!o.prefer) route[org] = m;
-        return r;
-      } catch (e) {
-        if (!(e instanceof HttpError)) throw e;
-        if (e.status) err = e;
-        if ([404, 410, 416, 429].includes(e.status) || e.status >= 500) break;
-      }
-    }
-    throw err;
-  }
-  const getText = async (url, o) => new TextDecoder().decode((await request(url, o)).data);
-
-  async function probe(url, referer, signal) {
-    let best = null;
-    for (const prefer of originOf(url) === location.origin ? ['page', 'gm'] : ['gm', 'page']) {
-      try {
-        const r = await request(url, { prefer, range: [0, 0], headOnly: true, referer, signal });
-        const total = +(/\/(\d+)$/.exec(r.headers['content-range'] || '') || [])[1] || 0;
-        const res = {
-          ranged: r.status === 206 && total > 0,
-          size: total || (r.status === 200 ? +r.headers['content-length'] || 0 : 0),
-          type: (r.headers['content-type'] || '').split(';')[0],
-        };
-        if (res.ranged) return res;
-        best = best && best.size ? best : res;
-      } catch (e) {
-        if (e instanceof AbortedError) throw e;
-      }
-    }
-    return best || { ranged: false, size: 0, type: '' };
-  }
-
-  /** @type {Task[]} */
-  const tasks = [];
-  class Task {
-    /** @type {'run'|'pause'|'done'|'err'|'cancel'} */
-    status = 'run';
-    done = 0;
-    total = 0;
-    bytes = 0;
-    /** İndirilecek dosyanın bilinen boyutu */
-    size = 0;
-    note = '';
-    warn = '';
-    /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
-    live = false;
-    stopped = false;
-    started = Date.now();
-    endedAt = 0;
-    ac = new AbortController();
-    /** @type {[number, number][]} Hız hesabı için son saniyelerin [an, bayt] kaydı */
-    log = [];
-    /** @type {(() => void)[]} */
-    waiters = [];
-    /** @type {WeakRef<HTMLVideoElement> | null} Görevin ait olduğu video */
-    el = null;
-    /** @type {(() => Promise<any>) | null} */
-    retry = null;
-    /** @type {Map<string, Promise<CryptoKey>> | null} AES anahtarları */
-    keys = null;
-    /** @type {HTMLElement | null} Arayüzdeki satırı */
-    box = null;
-    stopR = () => {};
-    constructor(title) {
-      this.title = title;
-      /** @type {Promise<any>} */
-      this.stopP = new Promise((r) => {
-        this.stopR = () => r(undefined);
-      });
-      tasks.unshift(this);
-      view.changed();
-    }
-    get signal() {
-      return this.ac.signal;
-    }
-    get active() {
-      return this.status === 'run' || this.status === 'pause';
-    }
-    pause(note = '') {
-      if (this.status === 'run') {
-        this.status = 'pause';
-        this.note = note;
-      }
-      view.changed();
-    }
-    resume() {
-      if (this.status === 'pause') {
-        this.status = 'run';
-        this.note = '';
-      }
-      this.waiters.splice(0).forEach((f) => f());
-      view.changed();
-    }
-    cancel() {
-      if (!this.active) return;
-      this.status = 'cancel';
-      this.ac.abort();
-      this.stopR();
-      this.resume();
-    }
-    /** Erken bitir: o ana kadar ineni dosyaya yaz. */
-    finishEarly() {
-      this.stopped = true;
-      this.stopR();
-      this.resume();
-    }
-    async gate() {
-      while (this.status === 'pause') await new Promise((r) => this.waiters.push(() => r(undefined)));
-      if (this.signal.aborted) throw new AbortedError();
-    }
-    addBytes(n) {
-      this.bytes += n;
-      const t = Date.now();
-      this.log.push([t, n]);
-      while (this.log.length && t - this.log[0][0] > 4000) this.log.shift();
-    }
-    get speed() {
-      const t = Date.now();
-      const a = this.log.filter((x) => t - x[0] < 4000);
-      return a.length ? a.reduce((s, x) => s + x[1], 0) / Math.max(1, Math.min(4, (t - this.started) / 1000)) : 0;
-    }
-    /** Yeniden denemeli istek; ısrarla başarısızsa görevi duraklatır, "Devam" ile kaldığı yerden sürer. */
-    async get(url, o = {}) {
-      for (let i = 0; ; i++) {
-        await this.gate();
-        let got = 0;
-        try {
-          const r = await request(url, {
-            ...o,
-            signal: this.signal,
-            onBytes: (n) => {
-              got += n;
-              this.addBytes(n);
-            },
-          });
-          if (o.range && r.status === 206 && o.exact && r.data.length !== o.range[1] - o.range[0] + 1) throw new HttpError(0);
-          if (o.range && r.status === 200) {
-            if (r.data.length <= o.range[1]) throw new HttpError(0);
-            r.data = r.data.subarray(o.range[0], o.range[1] + 1);
-          }
-          return r.data;
-        } catch (e) {
-          this.bytes -= got;
-          if (!(e instanceof HttpError)) throw e;
-          if (e.status === 403 || e.status === 401) delete route[originOf(url)];
-          if (o.optional && (e.status === 404 || e.status === 410)) return null;
-          if (this.stopped || this.signal.aborted) throw new AbortedError();
-          if (i < 4) {
-            await Promise.race([sleep(400 * 2 ** i), this.stopP]);
-            continue;
-          }
-          this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
-          i = -1;
-        }
-      }
-    }
-  }
-
-  /** İşleri n paralel yürütür, sonuçları sırayla tüketir. */
-  async function pool(task, gen, work, consume) {
-    const q = [];
-    let active = 0,
-      ended = false,
-      over = false,
-      genErr = null,
-      waiters = [];
-    const notify = () => {
-      const w = waiters;
-      waiters = [];
-      w.forEach((f) => f());
-    };
-    const halted = () => over || task.stopped || task.signal.aborted;
-    const changed = () => Promise.race([new Promise((r) => waiters.push(r)), task.stopP]);
-    const n = Math.max(1, settings.threads);
-    (async () => {
-      for await (const job of gen) {
-        while ((active >= n || q.length >= n * 3) && !halted()) await changed();
-        if (halted()) break;
-        active++;
-        const slot = { job };
-        slot.p = work(job)
-          .then(
-            (v) => {
-              slot.v = v;
-            },
-            (e) => {
-              slot.e = e;
-            },
-          )
-          .finally(() => {
-            slot.ok = true;
-            active--;
-            notify();
-          });
-        q.push(slot);
-        notify();
-      }
-    })()
-      .catch((e) => {
-        genErr = e;
-      })
-      .finally(() => {
-        ended = true;
-        notify();
-      });
-    try {
-      for (;;) {
-        if (task.signal.aborted) throw new AbortedError();
-        if (q.length) {
-          const s = q[0];
-          if (!s.ok) await Promise.race([s.p, task.stopP]);
-          if (task.signal.aborted) throw new AbortedError();
-          if (!s.ok) return;
-          if (s.e) throw s.e;
-          await consume(s.job, s.v);
-          q.shift();
-          notify();
-        } else if (genErr) throw genErr;
-        else if (ended || task.stopped) return;
-        else await changed();
-      }
-    } finally {
-      over = true;
-      notify();
-    }
   }
 
   /*
@@ -3381,6 +3439,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         s.name = `${base}${i ? L('.ses', '.audio') : ''}.${ext[s.type] || 'ts'}`;
       });
       task.warn = rawWarning(sources.length);
+      if (anyLive) armRescue(task, sink, () => sources.forEach((s) => s.sink.saveCopy(s.name)));
       await pool(task, jobs(), load, async ({ src, seg }, v) => {
         seg.p = null;
         task.done++;
@@ -3392,12 +3451,14 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         const skip = src.type === 'ts' ? Math.max(0, tsStart(v.data)) : 0;
         await src.sink.write(v.data.subarray(skip));
       });
+      task.rescue = null;
       for (const s of sources) await s.sink.close(s.name, mimeOf(s.name.split('.').pop()));
       return;
     }
 
     const w = new Mp4Writer(sink);
     await w.begin();
+    if (anyLive) armRescue(task, sink, () => w.tracks.size && sink.saveCopy(name, w.build()));
     let missing = 0;
     await pool(task, jobs(), load, async ({ src, seg }, v) => {
       seg.p = null;
@@ -3437,6 +3498,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         `${missing} parça sunucuda bulunamadı; kayıtta kısa atlamalar olabilir.`,
         `${missing} ${missing === 1 ? 'segment was' : 'segments were'} missing on the server, so the file may have short gaps.`,
       );
+    task.rescue = null;
     task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
     const { duration } = await w.finish();
     task.note = fmtTime(duration);
@@ -3551,6 +3613,11 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       } else return;
       head = [];
     };
+    const rawName = () => name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
+    armRescue(task, sink, () => {
+      if (w) sink.saveCopy(name, w.build());
+      else if (raw) sink.saveCopy(rawName());
+    });
     const feed = async (chunk) => {
       await task.gate();
       if (raw) await sink.write(chunk);
@@ -3572,6 +3639,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
     if (!size) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
     task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+    task.rescue = null;
     if (!w && !raw) await start(null, true);
     else if (w) for (const b of dem.flush()) await w.addBatch('v', b);
     if (w) {
@@ -3580,7 +3648,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     } else {
       task.note = '';
       task.warn ||= rawWarning(1);
-      name = name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
+      name = rawName();
     }
     await sink.close(name, mimeOf(name.split('.').pop()));
   }
@@ -4888,6 +4956,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       { capture: true, passive: true },
     );
     W.addEventListener('beforeunload', (e) => {
+      rescueAll();
       if (tasks.some((t) => t.active)) e.preventDefault();
     });
     scheduleScan();

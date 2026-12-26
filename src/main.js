@@ -1,3 +1,4 @@
+import { rescueAll } from './core/rescue.js';
 import { hookMse, mseList, releaseMemory } from './capture.js';
 import { HOST, IS_TOP, L, W } from './core/env.js';
 import { encrypted, extraMedia, media, shadowRoots } from './core/media-elements.js';
@@ -96,6 +97,7 @@ function start() {
     { capture: true, passive: true },
   );
   W.addEventListener('beforeunload', (e) => {
+    rescueAll();
     if (tasks.some((t) => t.active)) e.preventDefault();
   });
   scheduleScan();

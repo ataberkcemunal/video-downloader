@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The menu shows the length and size captured so far, or the length and estimated total size when the video’s length is known.
 - Live streams served as an endless file (such as `video/webm;codecs=h264,opus`) can be recorded with **Finish and save**.
 - Live streams that only the player can read can be recorded until you choose **Finish and save**, without filling the capture memory.
+- If the page is closed or reloaded during a live recording, the part recorded so far is downloaded automatically (not when saving straight to a chosen file).
 - H.264, H.265 and AAC inside WebM or Matroska are converted to MP4.
 - Captured streams that can’t be converted to MP4, such as Vorbis or MP3, are saved in their original format.
 - Live playlists keep up when the tab is in the background.

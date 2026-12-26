@@ -32,6 +32,8 @@ export class Task {
   retry = null;
   /** @type {Map<string, Promise<CryptoKey>> | null} AES anahtarları */
   keys = null;
+  /** @type {(() => void) | null} Sayfa kapanırken kaydı indirir */
+  rescue = null;
   /** @type {HTMLElement | null} Arayüzdeki satırı */
   box = null;
   stopR = () => {};

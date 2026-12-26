@@ -70,7 +70,8 @@ export class Mp4Writer {
     if (tr.kind === 'video') while (hi < a.length && !a[hi].k) hi++;
     tr.samples = a.slice(0, lo).concat(ss, a.slice(hi));
   }
-  async finish() {
+  /** Dosyanın sonunu ve başlık yamasını hazırlar; yazmaya devam edilebilir. */
+  build() {
     const sink = this.sink;
     const tracks = [...this.tracks.values()].filter((t) => {
       if (t.kind === 'video') {
@@ -117,9 +118,19 @@ export class Mp4Writer {
       zeros(24),
       u32(tracks.length + 1),
     );
-    await sink.write(box('moov', mvhd, ...traks));
-    await sink.patch(this.mdatAt + 8, new Uint8Array(u64(mdatSize)));
-    return { tracks, duration: total / MS };
+    return {
+      tracks,
+      duration: total / MS,
+      moov: box('moov', mvhd, ...traks),
+      at: this.mdatAt + 8,
+      patch: new Uint8Array(u64(mdatSize)),
+    };
+  }
+  async finish() {
+    const { tracks, duration, moov, at, patch } = this.build();
+    await this.sink.write(moov);
+    await this.sink.patch(at, patch);
+    return { tracks, duration };
   }
   trak(t, id, delay, len) {
     const a = t.samples,

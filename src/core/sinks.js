@@ -31,6 +31,13 @@ export class BlobSink {
     this.flush();
     saveBlob(new Blob([this.head || zeros(0), ...this.blobs], { type: mime }), name);
   }
+  /** O ana kadar yazılanın kopyasını beklemeden indirir; yazma sürebilir. */
+  saveCopy(name, tail = null) {
+    if (!this.head) return;
+    const head = this.head.slice();
+    if (tail) head.set(tail.patch, tail.at);
+    saveBlob(new Blob([head, ...this.blobs, ...this.pend, ...(tail ? [tail.moov] : [])], { type: mimeOf(name.split('.').pop()) }), name);
+  }
   async abort() {
     this.head = null;
     this.blobs = [];

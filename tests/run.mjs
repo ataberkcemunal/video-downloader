@@ -982,6 +982,50 @@ for (const [id, page, type] of [
     return `${n} kare`;
   });
 }
+test('kose-etiketi', async () => {
+  const p = await open('coklu.html');
+  await p.setViewportSize({ width: 900, height: 620 });
+  await p.waitForFunction(() => v1.readyState >= 2);
+  await hoverPin(p, 'v1');
+  await waitItem(p, 'hls');
+  await p.evaluate(() => {
+    __vy.download(
+      [...__vy.items.values()].find((x) => x.type === 'hls'),
+      false,
+      v1,
+    );
+    __vy.tasks[0].pause();
+  });
+  const seen = await p.evaluate(async () => {
+    const t = __vy.tasks[0],
+      out = [];
+    const show = (x) => {
+      Object.assign(t, x);
+      __vy.ui.render();
+      const r = __vy.ui.dock.lastChild.getBoundingClientRect();
+      out.push([__vy.ui.dockGo.textContent, __vy.ui.dock.className, innerWidth - r.right, r.width]);
+    };
+    show({});
+    show({ status: 'run', done: 45, total: 100 });
+    show({ total: 0, bytes: 5 * 2 ** 20 });
+    show({ live: true, started: Date.now() - 754000, bytes: 480 * 2 ** 20 });
+    return out;
+  });
+  await shot(p, 'etiket-kayit');
+  assert(
+    JSON.stringify(seen.map((x) => x[0])) === JSON.stringify(['Duraklatıldı', '%45', '5.0 MB', '12:34 · 480 MB']),
+    JSON.stringify(seen),
+  );
+  assert(/rec on/.test(seen[3][1]) && seen.every((x) => Math.abs(x[2] - 14) < 1 && x[3] < 180), JSON.stringify(seen));
+  await p.evaluate(() => {
+    Object.assign(__vy.tasks[0], { live: false, done: 45, total: 100 });
+    __vy.ui.render();
+  });
+  await shot(p, 'etiket-indirme');
+  await p.evaluate(() => __vy.ui.dockGo.click());
+  assert(await p.evaluate(() => !__vy.ui.dockMenu.hidden && /İptal/.test(__vy.ui.dockMenu.textContent)), 'ayrıntılar açılmadı');
+  await shot(p, 'etiket-acik');
+});
 // Dil seçimi: her görünümdeki tüm metin, başlık ve etiketler toplanır.
 const TR_WORDS = /[çğıöşüÇĞİÖŞÜ]|\b(Devam|Kaydet|Kapat|Geri|Ses|Duraklat|kopyala|sn)\b|%\d/;
 for (const [locale, want, other] of [

@@ -3288,12 +3288,15 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .rec .go svg:first-child{stroke:var(--err)}.rec .go svg:first-child path:last-child{fill:var(--err)}
 .ok .go{color:var(--ac)}.bad .go{color:var(--err)}
 @keyframes s{to{transform:rotate(270deg)}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}.spin .ring{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.dock.on .go svg path:last-child{animation:none!important}*{transition:none!important}.spin .ring{animation-duration:3s}}
 .menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .menu.up{top:auto;bottom:42px}
 .dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
-.dock .cap{width:38px;justify-content:center;margin-left:auto}
-.dock .go{border-radius:11px}
+.dock .cap{width:max-content;height:32px;margin-left:auto;border-radius:16px}
+.dock .go{display:flex;align-items:center;gap:6px;width:auto;padding:0 12px 0 9px;border-radius:15px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dock .go svg{width:16px;height:16px}.dock.down .go svg{color:var(--ac)}.dock.bad .go{color:var(--fg)}.dock.bad .go svg{color:var(--err)}
+.dock.on .go svg path:last-child{animation:b 1.6s ease-in-out infinite}
+@keyframes b{50%{opacity:.25}}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
 .dock .menu.panel{width:min(318px,calc(100vw - 28px));max-height:min(420px,70vh);padding-top:0}
 .top{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0 -5px;padding:8px 8px 6px 13px;background:#1c2026}
@@ -3327,7 +3330,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
 .notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
-@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{width:46px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
+@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{height:44px;border-radius:22px}.dock .go{width:auto;padding:0 16px 0 13px;border-radius:21px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
 @media print{.r{display:none}}
 [hidden]{display:none!important}`;
@@ -4806,10 +4809,10 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           },
         },
         icon('down'),
-        ring(),
+        h('span', {}),
       );
       this.dockMenu = h('div', { className: 'menu glass', hidden: true });
-      this.dock = h('div', { className: 'dock busy', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
+      this.dock = h('div', { className: 'dock', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
       this.mark = h('div', { className: 'mark', hidden: true });
       // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
       this.toasts = h('div', { className: 'toasts', role: 'status' });
@@ -4917,6 +4920,32 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.highlight(el, 2200);
     },
 
+    /** Köşe etiketi: kayıtta süre ve boyut, indirmede yüzde (toplam bilinmiyorsa inen boyut) */
+    paintTag(act, sized) {
+      const live = act.filter((t) => t.live),
+        stuck = !act.some((t) => t.status === 'run'),
+        kind = !act.length || (stuck && !live.length) ? 'bad' : live.length ? 'rec' : 'down';
+      let text;
+      if (!act.length) text = L('İndirilemedi', 'Failed');
+      else if (stuck) text = L('Duraklatıldı', 'Paused');
+      else if (live.length) {
+        const t = live.find((x) => x.status === 'run') || live[0];
+        text = [fmtTime((Date.now() - t.started) / 1000), fmtSize(t.bytes)].filter(Boolean).join(' · ');
+      } else if (sized.length) {
+        const pct = Math.floor((sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length) * 100);
+        text = L(`%${pct}`, `${pct}%`);
+      } else text = fmtSize(act.reduce((s, t) => s + t.bytes, 0)) || L('Hazırlanıyor', 'Preparing');
+      if (act.length > 1) text += ` (${act.length})`;
+      if (this.dockKind !== kind) {
+        this.dockKind = kind;
+        this.dockGo.firstChild.replaceWith(icon(kind));
+      }
+      this.dock.className = `dock ${kind}${kind === 'rec' && !stuck ? ' on' : ''}`;
+      if (this.dockGo.lastChild.textContent !== text) {
+        this.dockGo.lastChild.textContent = text;
+        this.dockGo.setAttribute('aria-label', `${L('İndirmeler', 'Downloads')}: ${text}`);
+      }
+    },
     /** Köşe menüsü: süren indirmeler ya da eşleşmeyen bağlantılar */
     paintDock() {
       const list = tasks.filter((t) => t.active || t.status === 'err');
@@ -4931,13 +4960,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       } else this.dockMenu.removeAttribute('role');
       this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
       this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
-      const rec = act.length > 0 && act.every((t) => t.live);
-      if (this.dockRec !== rec) {
-        this.dockRec = rec;
-        this.dockGo.firstChild.replaceWith(icon(rec ? 'rec' : 'down'));
-      }
-      this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}${rec ? ' rec' : ''}`;
-      setRing(this.dockGo, sized.length ? sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length : 0.25);
+      this.paintTag(act, sized);
       this.dockMenu.hidden = !this.dockOpen;
       if (this.dockOpen === 'tasks') {
         this.fill(this.dockMenu, `t${list.map((t) => t.started + t.title)}`, () => list.map((t) => this.taskView(t)));

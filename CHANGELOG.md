@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Links not matched to a video show the best resolution listed in their playlist.
 
 ### Changed
+- The corner button is now a label with the recording time and size, or the download percentage.
 - The download button no longer appears on videos detected as DRM-protected.
 
 ## [1.5.0] - 2026-12-24

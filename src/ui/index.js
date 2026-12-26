@@ -1,9 +1,10 @@
 import { IS_TOP, L } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
+import { fmtSize, fmtTime } from '../core/util.js';
 import { srcItem } from '../items.js';
 import { scanDom, scanLinks } from '../scan.js';
-import { h, icon, ring, setRing, visibleRect } from './dom.js';
+import { h, icon, visibleRect } from './dom.js';
 import { CSS } from './styles.js';
 
 import { menu } from './menu.js';
@@ -65,10 +66,10 @@ export const ui = {
         },
       },
       icon('down'),
-      ring(),
+      h('span', {}),
     );
     this.dockMenu = h('div', { className: 'menu glass', hidden: true });
-    this.dock = h('div', { className: 'dock busy', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
+    this.dock = h('div', { className: 'dock', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
     this.mark = h('div', { className: 'mark', hidden: true });
     // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
     this.toasts = h('div', { className: 'toasts', role: 'status' });
@@ -176,6 +177,32 @@ export const ui = {
     this.highlight(el, 2200);
   },
 
+  /** Köşe etiketi: kayıtta süre ve boyut, indirmede yüzde (toplam bilinmiyorsa inen boyut) */
+  paintTag(act, sized) {
+    const live = act.filter((t) => t.live),
+      stuck = !act.some((t) => t.status === 'run'),
+      kind = !act.length || (stuck && !live.length) ? 'bad' : live.length ? 'rec' : 'down';
+    let text;
+    if (!act.length) text = L('İndirilemedi', 'Failed');
+    else if (stuck) text = L('Duraklatıldı', 'Paused');
+    else if (live.length) {
+      const t = live.find((x) => x.status === 'run') || live[0];
+      text = [fmtTime((Date.now() - t.started) / 1000), fmtSize(t.bytes)].filter(Boolean).join(' · ');
+    } else if (sized.length) {
+      const pct = Math.floor((sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length) * 100);
+      text = L(`%${pct}`, `${pct}%`);
+    } else text = fmtSize(act.reduce((s, t) => s + t.bytes, 0)) || L('Hazırlanıyor', 'Preparing');
+    if (act.length > 1) text += ` (${act.length})`;
+    if (this.dockKind !== kind) {
+      this.dockKind = kind;
+      this.dockGo.firstChild.replaceWith(icon(kind));
+    }
+    this.dock.className = `dock ${kind}${kind === 'rec' && !stuck ? ' on' : ''}`;
+    if (this.dockGo.lastChild.textContent !== text) {
+      this.dockGo.lastChild.textContent = text;
+      this.dockGo.setAttribute('aria-label', `${L('İndirmeler', 'Downloads')}: ${text}`);
+    }
+  },
   /** Köşe menüsü: süren indirmeler ya da eşleşmeyen bağlantılar */
   paintDock() {
     const list = tasks.filter((t) => t.active || t.status === 'err');
@@ -190,13 +217,7 @@ export const ui = {
     } else this.dockMenu.removeAttribute('role');
     this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
     this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
-    const rec = act.length > 0 && act.every((t) => t.live);
-    if (this.dockRec !== rec) {
-      this.dockRec = rec;
-      this.dockGo.firstChild.replaceWith(icon(rec ? 'rec' : 'down'));
-    }
-    this.dock.className = `dock ${act.length && !sized.length ? 'busy spin' : 'busy'}${rec ? ' rec' : ''}`;
-    setRing(this.dockGo, sized.length ? sized.reduce((s, t) => s + t.done / t.total, 0) / sized.length : 0.25);
+    this.paintTag(act, sized);
     this.dockMenu.hidden = !this.dockOpen;
     if (this.dockOpen === 'tasks') {
       this.fill(this.dockMenu, `t${list.map((t) => t.started + t.title)}`, () => list.map((t) => this.taskView(t)));

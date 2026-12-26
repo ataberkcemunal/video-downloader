@@ -3,7 +3,7 @@ import { HOST, L } from '../core/env.js';
 import { tasks } from '../core/tasks.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { LIMITS, clampSetting, saveSetting, setDisabled, settings } from '../settings.js';
-import { itemOf } from '../items.js';
+import { isLive, itemOf } from '../items.js';
 import { h, resOf, shellQuote } from './dom.js';
 import { installUpdate, newVersion } from '../update.js';
 
@@ -69,7 +69,7 @@ export const rows = {
     if (it.type === 'direct' || it.type === 'blob')
       return [
         this.row(
-          L('Özgün dosya', 'Original file'),
+          isLive(it) && !isFinite(v.duration) ? L('Canlı yayını kaydet', 'Record live stream') : L('Özgün dosya', 'Original file'),
           [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
           this.pick(() => download(it, settings.askWhere, v)),
         ),

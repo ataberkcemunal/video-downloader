@@ -5,8 +5,8 @@ import { BlobSink, FileSink, extOfMime, saveBlob } from './core/sinks.js';
 import { Task } from './core/tasks.js';
 import { AbortedError, DrmError, extOf, safeName, sleep } from './core/util.js';
 import { view } from './core/view.js';
-import { downloadDirect, downloadStreams } from './download.js';
-import { VIDEO_EXT, buildSources, itemOf, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
+import { downloadDirect, downloadLive, downloadStreams } from './download.js';
+import { VIDEO_EXT, buildSources, isLive, itemOf, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
 import { recordItems, scanDom } from './scan.js';
 import { settings } from './settings.js';
 
@@ -77,6 +77,17 @@ export async function download(it, toDisk, el = videoOf(it)) {
   }
   if (it.type === 'direct') {
     let e = extOf(it.url);
+    // Süresi ve boyutu belli olmayan adres canlı yayındır; bitişine kullanıcı karar verir.
+    if (!isFinite(el?.duration ?? NaN)) {
+      await resolveItem(it);
+      if (isLive(it))
+        return launch(
+          `${titleFor(it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
+          toDisk,
+          (t, s) => downloadLive(t, it.url, s, t.title, it.referer, it.ctype),
+          el,
+        );
+    }
     if (!VIDEO_EXT.test(e) && !AUDIO_EXT.test(e)) {
       await resolveItem(it);
       e = extOfMime(it.ctype) || 'mp4';

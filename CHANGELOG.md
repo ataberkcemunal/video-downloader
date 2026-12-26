@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - The menu shows the resolution when a video has a single file or quality, and when it is recorded or captured from the player.
 - The menu shows the length and size captured so far, or the length and estimated total size when the video’s length is known.
+- Live streams served as an endless file (such as `video/webm;codecs=h264,opus`) can be recorded with **Finish and save**.
+- H.264, H.265 and AAC inside WebM or Matroska are converted to MP4.
+- Captured streams that can’t be converted to MP4, such as Vorbis or MP3, are saved in their original format.
+- Live playlists keep up when the tab is in the background.
 - Links not matched to a video show the best resolution listed in their playlist.
 
 ### Changed

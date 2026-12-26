@@ -1,10 +1,14 @@
-import { box, cat, rd16, u16, zeros } from '../core/bytes.js';
+import { box, cat, rd16, same, u16, zeros } from '../core/bytes.js';
 import { L } from '../core/env.js';
 import { DrmError } from '../core/util.js';
+import { aacEntry } from './aac.js';
 import { ByteQueue } from './mp4-demuxer.js';
 import { audioEntry, videoEntry } from './mp4-writer.js';
+import { avcFrame } from './ts.js';
 
-// ── WebM / Matroska (VP8, VP9, AV1, Opus) ──
+const unsupported = (codec) => new Error(L(`Desteklenmeyen WebM kodeği: ${codec}`, `Unsupported WebM codec: ${codec}`));
+
+// ── WebM / Matroska (VP8, VP9, AV1, H.264, H.265, Opus, AAC) ──
 export class WebmDemuxer {
   constructor() {
     this.q = new ByteQueue();
@@ -75,7 +79,9 @@ export class WebmDemuxer {
     return this.drain();
   }
   flush() {
-    return [];
+    this.pend = [];
+    for (const t of Object.values(this.tracks)) this.release(t);
+    return this.drain();
   }
   element(id, d) {
     const { els, uint } = WebmDemuxer;
@@ -99,7 +105,7 @@ export class WebmDemuxer {
   }
   track(d, seen) {
     const { els, uint } = WebmDemuxer;
-    const t = { w: 0, h: 0, ch: 2, priv: zeros(0) };
+    const t = { w: 0, h: 0, ch: 2, priv: zeros(0), rate: 48000, hold: [], max: 0 };
     for (const e of els(d)) {
       if (e.id === 0xd7) t.no = uint(e.d);
       else if (e.id === 0x83) t.type = uint(e.d);
@@ -107,25 +113,48 @@ export class WebmDemuxer {
       else if (e.id === 0x63a2) t.priv = e.d.slice();
       else if (e.id === 0x23e383) t.def = uint(e.d) / 1e9;
       else if (e.id === 0x6d80) {
-        for (const x of els(e.d)) if (x.id === 0x6240) for (const y of els(x.d)) if (y.id === 0x5035) throw new DrmError();
+        for (const x of els(e.d))
+          if (x.id === 0x6240)
+            for (const y of els(x.d)) {
+              if (y.id === 0x5035) throw new DrmError();
+              if (y.id === 0x5034) t.packed = true;
+            }
       } else if (e.id === 0xe0) {
         for (const x of els(e.d)) {
           if (x.id === 0xb0) t.w = uint(x.d);
           else if (x.id === 0xba) t.h = uint(x.d);
         }
       } else if (e.id === 0xe1) {
-        for (const x of els(e.d)) if (x.id === 0x9f) t.ch = uint(x.d);
+        for (const x of els(e.d)) {
+          if (x.id === 0x9f) t.ch = uint(x.d);
+          else if (x.id === 0xb5 && x.d.length >= 4) {
+            const dv = new DataView(x.d.buffer, x.d.byteOffset, x.d.length);
+            t.rate = Math.round(x.d.length === 8 ? dv.getFloat64(0) : dv.getFloat32(0));
+          }
+        }
       }
     }
     const kind = { 1: 'video', 2: 'audio' }[t.type];
     if (!kind || seen.has(kind)) return;
     seen.add(kind);
+    if (t.packed) throw unsupported(t.codec);
     if (kind === 'video') {
-      if (!['V_VP8', 'V_VP9', 'V_AV1'].includes(t.codec))
-        throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
-      t.info = { kind, timescale: 90000, entries: t.codec === 'V_AV1' ? [videoEntry('av01', t.w, t.h, box('av1C', t.priv))] : null };
+      const boxes = { V_AV1: ['av01', 'av1C'], 'V_MPEG4/ISO/AVC': ['avc1', 'avcC'], 'V_MPEGH/ISO/HEVC': ['hvc1', 'hvcC'] }[t.codec];
+      if (!boxes && t.codec !== 'V_VP8' && t.codec !== 'V_VP9') throw unsupported(t.codec);
+      t.reorder = /^V_MPEG/.test(t.codec);
+      // MediaRecorder, H.264'ü tanım bilgisi olmadan Annex B biçiminde yazar.
+      t.annexB = t.codec === 'V_MPEG4/ISO/AVC' && !t.priv.length;
+      if (t.reorder && !t.annexB && !t.priv.length) throw unsupported(t.codec);
+      t.info = {
+        kind,
+        timescale: 90000,
+        entries: t.annexB ? [] : boxes ? [videoEntry(boxes[0], t.w, t.h, box(boxes[1], t.priv))] : null,
+      };
+    } else if (t.codec === 'A_AAC' && t.priv.length && t.priv.length < 100 && t.rate > 0) {
+      t.info = { kind, timescale: t.rate, entries: [aacEntry(t.priv, t.ch, t.rate)] };
+      t.def = 1024 / t.rate;
     } else {
-      if (t.codec !== 'A_OPUS') throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
+      if (t.codec !== 'A_OPUS') throw unsupported(t.codec);
       const p = t.priv,
         pre = p[10] | (p[11] << 8);
       const dops = box('dOps', [0, p[9]], u16(pre), [p[15], p[14], p[13], p[12], p[17], p[16], p[18]], p.subarray(19));
@@ -140,7 +169,7 @@ export class WebmDemuxer {
     const fl = d[no.n + 2];
     if (fl & 6) throw new Error(L('WebM lacing desteklenmiyor', 'WebM lacing is not supported'));
     const sec = ((this.cluster + ((rd16(d, no.n) << 16) >> 16)) * this.scale) / 1e9;
-    const data = d.subarray(no.n + 3),
+    let data = d.subarray(no.n + 3),
       k = t.type === 2 || (key === null ? !!(fl & 0x80) : key);
     if (!t.info.entries) {
       let profile = 0,
@@ -160,7 +189,36 @@ export class WebmDemuxer {
         ),
       ];
     }
-    this.pend.push({ t, sec, data, k });
+    if (t.annexB) {
+      const f = avcFrame(data);
+      if (f.entry && !(t.cur && same(t.cur, f.entry))) {
+        t.cur = f.entry;
+        t.e = t.info.entries.push(f.entry) - 1;
+      }
+      if (!f.parts.length || !t.cur) return;
+      data = cat(f.parts);
+      k = f.key;
+    }
+    const p = { t, sec, dts: sec, data, k, e: t.e || 0 };
+    if (!t.reorder) {
+      this.pend.push(p);
+      return;
+    }
+    if (k || sec > t.max) this.release(t);
+    t.max = t.hold.length ? Math.max(t.max, sec) : sec;
+    t.hold.push(p);
+  }
+  /**
+   * Matroska yalnızca gösterim zamanını yazar. B kareleri çözme sırasında geldiğinden, kendinden
+   * öncekilerin hepsinden ileri bir kare gelene dek bekletilir ve çözme zamanları sıralanarak bulunur.
+   */
+  release(t) {
+    const times = t.hold.map((p) => p.sec).sort((a, b) => a - b);
+    t.hold.forEach((p, i) => {
+      p.dts = times[i];
+      this.pend.push(p);
+    });
+    t.hold = [];
   }
   drain() {
     const by = new Map(),
@@ -170,7 +228,8 @@ export class WebmDemuxer {
       const ts = p.t.info.timescale;
       if (!by.has(p.t)) by.set(p.t, []);
       const a = by.get(p.t),
-        s = { t: Math.round(p.sec * ts), d: 0, c: 0, s: p.data.length, k: p.k, o };
+        dts = Math.round(p.dts * ts),
+        s = { t: dts, d: 0, c: Math.round(p.sec * ts) - dts, s: p.data.length, k: p.k, o, e: p.e };
       const l = a[a.length - 1];
       if (l) {
         l.d = s.t - l.t;

@@ -3,16 +3,20 @@ import { audioEntry } from './mp4-writer.js';
 
 // ── AAC (ADTS) ──
 const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+export const aacEntry = (asc, ch, rate) => {
+  const n = asc.length;
+  const esds = box('esds', zeros(4), [3, 23 + n, 0, 1, 0, 4, 15 + n, 0x40, 0x15, 0, 0, 0], u32(0), u32(0), [5, n, ...asc, 6, 1, 2]);
+  return audioEntry('mp4a', ch, rate, esds);
+};
 function aacInfo(b, p) {
   const obj = (b[p + 2] >> 6) + 1,
     idx = (b[p + 2] >> 2) & 15,
     ch = ((b[p + 2] & 1) << 2) | (b[p + 3] >> 6);
   const asc = [(obj << 3) | (idx >> 1), ((idx & 1) << 7) | (ch << 3)];
-  const esds = box('esds', zeros(4), [3, 25, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0], u32(0), u32(0), [5, 2, ...asc, 6, 1, 2]);
   return {
     kind: 'audio',
     timescale: AAC_RATES[idx],
-    entries: [audioEntry('mp4a', ch || 2, AAC_RATES[idx], esds)],
+    entries: [aacEntry(asc, ch || 2, AAC_RATES[idx])],
     sig: `${obj}/${idx}/${ch}`,
   };
 }

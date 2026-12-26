@@ -191,12 +191,28 @@
     ogv: 'video/ogg',
     mkv: 'video/x-matroska',
     mov: 'video/quicktime',
+    flv: 'video/x-flv',
+    mpg: 'video/mpeg',
+    '3gp': 'video/3gpp',
+    wav: 'audio/wav',
+    flac: 'audio/flac',
   };
   const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
   const extOfMime = (mime = '') => {
     const m = mime.split(';')[0].trim().toLowerCase();
     return Object.keys(MIMES).find((k) => MIMES[k] === m) || '';
   };
+  /** MP4'e çevrilemeyen akış özgün biçimiyle yazıldığında gösterilen uyarı */
+  const rawWarning = (files) =>
+    files > 1
+      ? L(
+          'Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.',
+          'This codec can’t be merged, so audio and video were saved as separate files.',
+        )
+      : L(
+          'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
+          'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
+        );
   function saveBlob(blob, name) {
     const url = nativeCreateURL(blob);
     const a = document.createElement('a');
@@ -583,16 +599,20 @@
 
   // ── AAC (ADTS) ──
   const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  const aacEntry = (asc, ch, rate) => {
+    const n = asc.length;
+    const esds = box('esds', zeros(4), [3, 23 + n, 0, 1, 0, 4, 15 + n, 0x40, 0x15, 0, 0, 0], u32(0), u32(0), [5, n, ...asc, 6, 1, 2]);
+    return audioEntry('mp4a', ch, rate, esds);
+  };
   function aacInfo(b, p) {
     const obj = (b[p + 2] >> 6) + 1,
       idx = (b[p + 2] >> 2) & 15,
       ch = ((b[p + 2] & 1) << 2) | (b[p + 3] >> 6);
     const asc = [(obj << 3) | (idx >> 1), ((idx & 1) << 7) | (ch << 3)];
-    const esds = box('esds', zeros(4), [3, 25, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0], u32(0), u32(0), [5, 2, ...asc, 6, 1, 2]);
     return {
       kind: 'audio',
       timescale: AAC_RATES[idx],
-      entries: [audioEntry('mp4a', ch || 2, AAC_RATES[idx], esds)],
+      entries: [aacEntry(asc, ch || 2, AAC_RATES[idx])],
       sig: `${obj}/${idx}/${ch}`,
     };
   }
@@ -1036,6 +1056,39 @@
       yield b.subarray(start, e);
     }
   }
+  /** Annex B karesini MP4 örneğine çevirir; parametre setleri varsa örnek tanımını da verir. */
+  function avcFrame(body) {
+    const keep = [],
+      ps = [];
+    let key = false,
+      sps = null,
+      entry = null;
+    for (const n of nals(body)) {
+      const t = n[0] & 31;
+      if (t === 7) {
+        sps = n;
+        ps.push(n);
+      } else if (t === 8) ps.push(n);
+      else if (t === 5) {
+        key = true;
+        keep.push(n);
+      } else if (t && t !== 9 && t !== 12) keep.push(n);
+    }
+    if (sps && ps.length > 1) {
+      const pps = ps.filter((n) => (n[0] & 31) === 8);
+      const { w, h } = parseSps(sps);
+      const avcC = box(
+        'avcC',
+        [1, sps[1], sps[2], sps[3], 0xff, 0xe1],
+        u16(sps.length),
+        sps,
+        [pps.length],
+        ...pps.flatMap((n) => [u16(n.length), n]),
+      );
+      entry = videoEntry('avc1', w, h, avcC);
+    }
+    return { parts: keep.flatMap((n) => [u32(n.length), n]), key: key || !!sps, entry };
+  }
   function tsStart(b) {
     // Bazı siteler TS'in önüne sahte resim başlığı ekler; gerçek eşzamanlama noktasını ara.
     for (let i = 0; i < Math.min(b.length - 376, 65536); i++) if (b[i] === 0x47 && b[i + 188] === 0x47 && b[i + 376] === 0x47) return i;
@@ -1149,42 +1202,14 @@
         if (r) this.aud.push(r);
         return;
       }
-      const keep = [],
-        ps = [];
-      let key = false,
-        sps = null;
-      for (const n of nals(body)) {
-        const t = n[0] & 31;
-        if (t === 7) {
-          sps = n;
-          ps.push(n);
-        } else if (t === 8) ps.push(n);
-        else if (t === 5) {
-          key = true;
-          keep.push(n);
-        } else if (t && t !== 9 && t !== 12) keep.push(n);
-      }
-      if (sps && ps.length > 1) {
-        const pps = ps.filter((n) => (n[0] & 31) === 8);
-        const { w, h } = parseSps(sps);
-        const avcC = box(
-          'avcC',
-          [1, sps[1], sps[2], sps[3], 0xff, 0xe1],
-          u16(sps.length),
-          sps,
-          [pps.length],
-          ...pps.flatMap((n) => [u16(n.length), n]),
-        );
-        const entry = videoEntry('avc1', w, h, avcC);
-        if (!this.vinfo || !same(this.vinfo.entries[0], entry)) this.vinfo = { kind: 'video', timescale: 90000, entries: [entry] };
-      }
-      if (!keep.length || !this.vinfo) return;
+      const { parts, key, entry } = avcFrame(body);
+      if (entry && (!this.vinfo || !same(this.vinfo.entries[0], entry))) this.vinfo = { kind: 'video', timescale: 90000, entries: [entry] };
+      if (!parts.length || !this.vinfo) return;
       if (pts === null) {
-        const l = this.vid[this.vid.length - 1];
-        if (l) for (const n of keep) l.parts.push(u32(n.length), n);
+        this.vid[this.vid.length - 1]?.parts.push(...parts);
         return;
       }
-      this.vid.push({ info: this.vinfo, pts, dts, k: key || !!sps, parts: keep.flatMap((n) => [u32(n.length), n]) });
+      this.vid.push({ info: this.vinfo, pts, dts, k: key, parts });
     }
     drain() {
       const out = [...this.aud];
@@ -1208,7 +1233,9 @@
     }
   }
 
-  // ── WebM / Matroska (VP8, VP9, AV1, Opus) ──
+  const unsupported = (codec) => new Error(L(`Desteklenmeyen WebM kodeği: ${codec}`, `Unsupported WebM codec: ${codec}`));
+
+  // ── WebM / Matroska (VP8, VP9, AV1, H.264, H.265, Opus, AAC) ──
   class WebmDemuxer {
     constructor() {
       this.q = new ByteQueue();
@@ -1279,7 +1306,9 @@
       return this.drain();
     }
     flush() {
-      return [];
+      this.pend = [];
+      for (const t of Object.values(this.tracks)) this.release(t);
+      return this.drain();
     }
     element(id, d) {
       const { els, uint } = WebmDemuxer;
@@ -1303,7 +1332,7 @@
     }
     track(d, seen) {
       const { els, uint } = WebmDemuxer;
-      const t = { w: 0, h: 0, ch: 2, priv: zeros(0) };
+      const t = { w: 0, h: 0, ch: 2, priv: zeros(0), rate: 48000, hold: [], max: 0 };
       for (const e of els(d)) {
         if (e.id === 0xd7) t.no = uint(e.d);
         else if (e.id === 0x83) t.type = uint(e.d);
@@ -1311,25 +1340,48 @@
         else if (e.id === 0x63a2) t.priv = e.d.slice();
         else if (e.id === 0x23e383) t.def = uint(e.d) / 1e9;
         else if (e.id === 0x6d80) {
-          for (const x of els(e.d)) if (x.id === 0x6240) for (const y of els(x.d)) if (y.id === 0x5035) throw new DrmError();
+          for (const x of els(e.d))
+            if (x.id === 0x6240)
+              for (const y of els(x.d)) {
+                if (y.id === 0x5035) throw new DrmError();
+                if (y.id === 0x5034) t.packed = true;
+              }
         } else if (e.id === 0xe0) {
           for (const x of els(e.d)) {
             if (x.id === 0xb0) t.w = uint(x.d);
             else if (x.id === 0xba) t.h = uint(x.d);
           }
         } else if (e.id === 0xe1) {
-          for (const x of els(e.d)) if (x.id === 0x9f) t.ch = uint(x.d);
+          for (const x of els(e.d)) {
+            if (x.id === 0x9f) t.ch = uint(x.d);
+            else if (x.id === 0xb5 && x.d.length >= 4) {
+              const dv = new DataView(x.d.buffer, x.d.byteOffset, x.d.length);
+              t.rate = Math.round(x.d.length === 8 ? dv.getFloat64(0) : dv.getFloat32(0));
+            }
+          }
         }
       }
       const kind = { 1: 'video', 2: 'audio' }[t.type];
       if (!kind || seen.has(kind)) return;
       seen.add(kind);
+      if (t.packed) throw unsupported(t.codec);
       if (kind === 'video') {
-        if (!['V_VP8', 'V_VP9', 'V_AV1'].includes(t.codec))
-          throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
-        t.info = { kind, timescale: 90000, entries: t.codec === 'V_AV1' ? [videoEntry('av01', t.w, t.h, box('av1C', t.priv))] : null };
+        const boxes = { V_AV1: ['av01', 'av1C'], 'V_MPEG4/ISO/AVC': ['avc1', 'avcC'], 'V_MPEGH/ISO/HEVC': ['hvc1', 'hvcC'] }[t.codec];
+        if (!boxes && t.codec !== 'V_VP8' && t.codec !== 'V_VP9') throw unsupported(t.codec);
+        t.reorder = /^V_MPEG/.test(t.codec);
+        // MediaRecorder, H.264'ü tanım bilgisi olmadan Annex B biçiminde yazar.
+        t.annexB = t.codec === 'V_MPEG4/ISO/AVC' && !t.priv.length;
+        if (t.reorder && !t.annexB && !t.priv.length) throw unsupported(t.codec);
+        t.info = {
+          kind,
+          timescale: 90000,
+          entries: t.annexB ? [] : boxes ? [videoEntry(boxes[0], t.w, t.h, box(boxes[1], t.priv))] : null,
+        };
+      } else if (t.codec === 'A_AAC' && t.priv.length && t.priv.length < 100 && t.rate > 0) {
+        t.info = { kind, timescale: t.rate, entries: [aacEntry(t.priv, t.ch, t.rate)] };
+        t.def = 1024 / t.rate;
       } else {
-        if (t.codec !== 'A_OPUS') throw new Error(L(`Desteklenmeyen WebM kodeği: ${t.codec}`, `Unsupported WebM codec: ${t.codec}`));
+        if (t.codec !== 'A_OPUS') throw unsupported(t.codec);
         const p = t.priv,
           pre = p[10] | (p[11] << 8);
         const dops = box('dOps', [0, p[9]], u16(pre), [p[15], p[14], p[13], p[12], p[17], p[16], p[18]], p.subarray(19));
@@ -1344,7 +1396,7 @@
       const fl = d[no.n + 2];
       if (fl & 6) throw new Error(L('WebM lacing desteklenmiyor', 'WebM lacing is not supported'));
       const sec = ((this.cluster + ((rd16(d, no.n) << 16) >> 16)) * this.scale) / 1e9;
-      const data = d.subarray(no.n + 3),
+      let data = d.subarray(no.n + 3),
         k = t.type === 2 || (key === null ? !!(fl & 0x80) : key);
       if (!t.info.entries) {
         let profile = 0,
@@ -1364,7 +1416,36 @@
           ),
         ];
       }
-      this.pend.push({ t, sec, data, k });
+      if (t.annexB) {
+        const f = avcFrame(data);
+        if (f.entry && !(t.cur && same(t.cur, f.entry))) {
+          t.cur = f.entry;
+          t.e = t.info.entries.push(f.entry) - 1;
+        }
+        if (!f.parts.length || !t.cur) return;
+        data = cat(f.parts);
+        k = f.key;
+      }
+      const p = { t, sec, dts: sec, data, k, e: t.e || 0 };
+      if (!t.reorder) {
+        this.pend.push(p);
+        return;
+      }
+      if (k || sec > t.max) this.release(t);
+      t.max = t.hold.length ? Math.max(t.max, sec) : sec;
+      t.hold.push(p);
+    }
+    /**
+     * Matroska yalnızca gösterim zamanını yazar. B kareleri çözme sırasında geldiğinden, kendinden
+     * öncekilerin hepsinden ileri bir kare gelene dek bekletilir ve çözme zamanları sıralanarak bulunur.
+     */
+    release(t) {
+      const times = t.hold.map((p) => p.sec).sort((a, b) => a - b);
+      t.hold.forEach((p, i) => {
+        p.dts = times[i];
+        this.pend.push(p);
+      });
+      t.hold = [];
     }
     drain() {
       const by = new Map(),
@@ -1374,7 +1455,8 @@
         const ts = p.t.info.timescale;
         if (!by.has(p.t)) by.set(p.t, []);
         const a = by.get(p.t),
-          s = { t: Math.round(p.sec * ts), d: 0, c: 0, s: p.data.length, k: p.k, o };
+          dts = Math.round(p.dts * ts),
+          s = { t: dts, d: 0, c: Math.round(p.sec * ts) - dts, s: p.data.length, k: p.k, o, e: p.e };
         const l = a[a.length - 1];
         if (l) {
           l.d = s.t - l.t;
@@ -1621,11 +1703,63 @@
     });
   }
 
+  const typeOfMime = (mime, data) =>
+    /webm|matroska/.test(mime)
+      ? 'webm'
+      : /mp4/.test(mime)
+        ? 'mp4'
+        : /mp2t/.test(mime)
+          ? 'ts'
+          : /aac/.test(mime)
+            ? 'aac'
+            : /^audio\/mpeg/.test(mime)
+              ? 'mp3'
+              : sniff(data);
+  /** İlk örnek çıkana dek dener: bu iz MP4'e çevrilebiliyor mu? */
+  async function convertible(rec) {
+    let dem = null;
+    for (const e of rec.log) {
+      if (e.abort) continue;
+      const data = new Uint8Array(await e.blob.arrayBuffer());
+      dem ||= makeDemuxer(typeOfMime(e.mime, data));
+      if (!dem) return false;
+      try {
+        const got = dem.push(data);
+        if (dem.unsupported?.size) return false;
+        if (got.length) return true;
+      } catch (err) {
+        if (err instanceof DrmError) throw err;
+        return false;
+      }
+    }
+    return true;
+  }
+  /** Yakalanan izleri oynatıcıya verildiği biçimde, her birini ayrı dosyaya yazar. */
+  async function saveRaw(task, recs, sink, name) {
+    task.total = recs.reduce((n, r) => n + r.log.length, 0);
+    task.warn = rawWarning(recs.length);
+    for (const [i, r] of recs.entries()) {
+      const out = i ? new BlobSink() : sink;
+      for (const e of [...r.log]) {
+        await task.gate();
+        task.done++;
+        if (!e.abort) await out.write(new Uint8Array(await e.blob.arrayBuffer()));
+      }
+      const file = name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
+      await out.close(file, mimeOf(file.split('.').pop()));
+    }
+  }
+
   async function downloadCapture(task, cap, sink, name) {
     cap.busy = true;
     try {
       const recs = cap.buffers.filter((b) => b.log.length);
       if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
+      for (const r of recs)
+        if (!(await convertible(r))) {
+          await saveRaw(task, recs, sink, name);
+          return;
+        }
       const all = recs.flatMap((r, i) => r.log.map((e) => ({ r, e, i }))).sort((a, b) => a.e.n - b.e.n);
       const w = new Mp4Writer(sink);
       await w.begin();
@@ -1641,21 +1775,14 @@
         }
         const data = new Uint8Array(await e.blob.arrayBuffer());
         if (!s || s.mime !== e.mime) {
-          const type = /webm/.test(e.mime)
-            ? 'webm'
-            : /mp4/.test(e.mime)
-              ? 'mp4'
-              : /mp2t/.test(e.mime)
-                ? 'ts'
-                : /aac/.test(e.mime)
-                  ? 'aac'
-                  : sniff(data);
+          const type = typeOfMime(e.mime, data);
           const dem = makeDemuxer(type);
           if (!dem) throw new Error(L(`Desteklenmeyen akış türü: ${e.mime}`, `Unsupported stream type: ${e.mime}`));
           state.set(r, (s = { dem, mime: e.mime }));
         }
         for (const b of s.dem.push(data)) await w.addBatch(i, b, e.off || 0);
       }
+      for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(recs.indexOf(r), b, r.log.at(-1).off || 0);
       const { tracks, duration } = await w.finish();
       if (tracks.some((t) => t.entries.length > 1))
         task.warn = L(
@@ -1807,6 +1934,34 @@
     return o;
   };
 
+  /** Yanıt gövdesini okur; `onChunk` varsa parçaları ona verir, yoksa biriktirip döndürür. */
+  async function pump(body, o) {
+    const rd = body.getReader(),
+      parts = [];
+    let sinkFailed = false;
+    try {
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        o.onBytes?.(value.length);
+        if (!o.onChunk) parts.push(value);
+        else
+          try {
+            await o.onChunk(value);
+          } catch (e) {
+            sinkFailed = true;
+            throw e;
+          }
+      }
+    } catch (e) {
+      rd.cancel().catch(() => {});
+      if (o.signal?.aborted) throw new AbortedError();
+      if (o.onChunk && sinkFailed) throw e;
+      throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
+    }
+    return parts.length === 1 ? parts[0] : cat(parts);
+  }
+
   async function viaPage(url, o, credentials) {
     let r;
     try {
@@ -1825,29 +1980,7 @@
       return { status: r.status, headers };
     }
     if (!r.body) return { status: r.status, headers, data: new Uint8Array(await r.arrayBuffer()) };
-    const rd = r.body.getReader(),
-      parts = [];
-    let sinkFailed = false;
-    try {
-      for (;;) {
-        const { done, value } = await rd.read();
-        if (done) break;
-        o.onBytes?.(value.length);
-        if (!o.onChunk) parts.push(value);
-        else
-          try {
-            await o.onChunk(value);
-          } catch (e) {
-            sinkFailed = true;
-            throw e;
-          }
-      }
-    } catch (e) {
-      if (o.signal?.aborted) throw new AbortedError();
-      if (o.onChunk && sinkFailed) throw e;
-      throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
-    }
-    return { status: r.status, headers, data: parts.length === 1 ? parts[0] : cat(parts) };
+    return { status: r.status, headers, data: await pump(r.body, o) };
   }
   function viaGM(url, o) {
     return new Promise((res, rej) => {
@@ -1855,6 +1988,7 @@
       if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
       let seen = 0,
         done = false,
+        reading = false,
         req = null;
       const finish = (fn, v) => {
         if (done) return;
@@ -1872,31 +2006,51 @@
         else finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders) });
         setTimeout(() => req?.abort?.(), 0);
       };
+      // Sonsuz yayında `onload` hiç gelmez; Tampermonkey gövdeyi akış olarak verir.
+      const live = (r) => {
+        if (!o.stream || reading || done || typeof r.response?.getReader !== 'function') return;
+        if (r.status >= 400) {
+          finish(rej, new HttpError(r.status));
+          req?.abort?.();
+          return;
+        }
+        reading = true;
+        pump(r.response, o).then(
+          (data) => finish(res, { status: r.status || 200, headers: parseHeaders(r.responseHeaders), data }),
+          (e) => finish(rej, e),
+        );
+      };
       if (o.signal?.aborted) return stop();
       o.signal?.addEventListener('abort', stop);
       req = GM_xmlhttpRequest({
         method: 'GET',
         url,
         headers,
-        responseType: 'arraybuffer',
+        responseType: o.stream ? 'stream' : 'arraybuffer',
         timeout: o.long ? 0 : 60000,
         // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
         anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
-        onreadystatechange: early,
+        onloadstart: live,
+        onreadystatechange: (r) => {
+          early(r);
+          live(r);
+        },
         onprogress: (e) => {
           early(e);
-          if (!done && e.loaded > seen) {
+          if (!done && !o.stream && e.loaded > seen) {
             o.onBytes?.(e.loaded - seen);
             seen = e.loaded;
           }
         },
         onload: (r) => {
+          live(r);
+          if (reading) return;
           if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
           const data = r.response ? new Uint8Array(r.response) : zeros(0);
           if (data.length > seen) o.onBytes?.(data.length - seen);
           finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
         },
-        onerror: () => finish(rej, new HttpError(0)),
+        onerror: () => reading || finish(rej, new HttpError(0)),
         ontimeout: () => finish(rej, new HttpError(0)),
         onabort: () => finish(rej, new AbortedError()),
       });
@@ -2584,6 +2738,9 @@
       view.changed();
     })());
   }
+  /** Doğrudan adres, boyutu bildirilmeyen bir medya yayını mı? */
+  const isLive = (it) =>
+    it.type === 'direct' && it.state === 'ok' && !it.size && /^(video|audio)\/|\/ogg$|octet-stream/.test(it.ctype || '');
   /** Seçili kalite için kullanılabilir ses izleri */
   const audiosFor = (it) => {
     if (it.mpd) return it.audios;
@@ -2971,6 +3128,40 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
 @media print{.r{display:none}}
 [hidden]{display:none!important}`;
 
+  let worker = null,
+    seq = 0;
+  const waiting = new Map();
+  function start$1() {
+    const url = nativeCreateURL(new Blob(['onmessage=(e)=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], { type: 'text/javascript' }));
+    let src = url;
+    if (W.trustedTypes)
+      src = W.trustedTypes.createPolicy(`vy-${Math.random().toString(36).slice(2)}`, { createScriptURL: (s) => s }).createScriptURL(url);
+    const w = new W.Worker(src);
+    w.onmessage = (e) => {
+      waiting.get(e.data)?.();
+      waiting.delete(e.data);
+    };
+    w.onerror = (e) => e.preventDefault();
+    return w;
+  }
+  /**
+   * Arka plan sekmesinde de zamanında uyanan bekleme. Chrome gizli sekmede sayfa zamanlayıcılarını dakikada
+   * bire kadar yavaşlatır, işçininkileri yavaşlatmaz. İşçiye izin vermeyen sitelerde sıradan bekleme geçerlidir.
+   */
+  function steadySleep(ms) {
+    const id = ++seq;
+    const tick = new Promise((r) => {
+      try {
+        worker ??= start$1();
+        waiting.set(id, () => r(undefined));
+        worker.postMessage([id, ms]);
+      } catch {
+        worker ??= { postMessage() {} }; // her turda yeniden deneme
+      }
+    });
+    return Promise.race([tick, sleep(ms)]).finally(() => waiting.delete(id));
+  }
+
   // ── Segment indirme (HLS + DASH) ──
   async function decrypt(task, data, key, seq, referer) {
     if (!aes)
@@ -3093,7 +3284,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       yield* merged();
       for (const s of sources) s.lastSeg = s.segs[s.segs.length - 1];
       while (sources.some((s) => s.live) && !task.stopped && !task.signal.aborted) {
-        await Promise.race([sleep(Math.max(1000, sources[0].target * 500)), task.stopP]);
+        await Promise.race([steadySleep(Math.max(1000, sources[0].target * 500)), task.stopP]);
         for (const s of sources) {
           s.segs = [];
           if (!s.live || task.stopped) continue;
@@ -3130,16 +3321,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         s.sink = i ? new BlobSink() : sink;
         s.name = `${base}${i ? L('.ses', '.audio') : ''}.${ext[s.type] || 'ts'}`;
       });
-      task.warn =
-        sources.length > 1
-          ? L(
-              'Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.',
-              'This codec can’t be merged, so audio and video were saved as separate files.',
-            )
-          : L(
-              'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
-              'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
-            );
+      task.warn = rawWarning(sources.length);
       await pool(task, jobs(), load, async ({ src, seg }, v) => {
         seg.p = null;
         task.done++;
@@ -3263,6 +3445,87 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     await sink.close(name, mimeOf(name.split('.').pop()));
   }
 
+  /**
+   * Sonu olmayan HTTP yayını: kullanıcı bitirene ya da bağlantı kopana dek kaydeder.
+   * Tanınan türler MP4'e çevrilir, diğerleri geldiği gibi yazılır.
+   */
+  async function downloadLive(task, url, sink, name, referer, ctype) {
+    task.live = true;
+    const ac = new AbortController();
+    const stop = () => ac.abort();
+    task.signal.addEventListener('abort', stop);
+    task.stopP.then(stop);
+    let head = [],
+      size = 0,
+      type = null,
+      dem = null,
+      w = null,
+      raw = false;
+    /** Biçim anlaşılana dek veriyi biriktirir; `last`: yayın bitti, artık karar ver. */
+    const start = async (chunk, last) => {
+      if (chunk) {
+        head.push(chunk);
+        size += chunk.length;
+      }
+      let got = [];
+      try {
+        if (dem) got = chunk ? dem.push(chunk) : [];
+        else if (size >= 1024 || last) {
+          const all = cat(head);
+          type = sniff(all);
+          dem = makeDemuxer(type);
+          if (dem) got = dem.push(all);
+          else raw = !!type || last || size > 65536;
+        }
+        if (dem && last) got.push(...dem.flush());
+        if (dem?.unsupported?.size) raw = true;
+      } catch (e) {
+        if (e instanceof DrmError) throw e;
+        raw = true;
+      }
+      if (!got.length && (last || size > 8 << 20)) raw = true;
+      if (raw) await sink.write(cat(head));
+      else if (got.length) {
+        w = new Mp4Writer(sink);
+        await w.begin();
+        for (const b of got) await w.addBatch('v', b);
+      } else return;
+      head = [];
+    };
+    const feed = async (chunk) => {
+      await task.gate();
+      if (raw) await sink.write(chunk);
+      else if (!w) await start(chunk, false);
+      else for (const b of dem.push(chunk)) await w.addBatch('v', b);
+    };
+    try {
+      const r = await request(url, { referer, long: true, stream: true, signal: ac.signal, onBytes: (n) => task.addBytes(n), onChunk: feed });
+      if (r.data?.length) await feed(r.data);
+    } catch (e) {
+      if (task.signal.aborted) throw new AbortedError();
+      if (e instanceof DrmError || !size) throw task.stopped ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
+      // Kopan yayında o ana kadar gelen kaybolmasın.
+      if (!task.stopped)
+        task.warn = L(
+          `Yayın yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+          `The stream was cut off (${e.message}). The part received so far was saved.`,
+        );
+    }
+    if (!size) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
+    task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+    if (!w && !raw) await start(null, true);
+    else if (w) for (const b of dem.flush()) await w.addBatch('v', b);
+    if (w) {
+      const { duration } = await w.finish();
+      task.note = fmtTime(duration);
+    } else {
+      task.note = '';
+      task.warn ||= rawWarning(1);
+      name = name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
+    }
+    await sink.close(name, mimeOf(name.split('.').pop()));
+  }
+
   const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
   const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
   /** Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir. */
@@ -3330,6 +3593,17 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     }
     if (it.type === 'direct') {
       let e = extOf(it.url);
+      // Süresi ve boyutu belli olmayan adres canlı yayındır; bitişine kullanıcı karar verir.
+      if (!isFinite(el?.duration ?? NaN)) {
+        await resolveItem(it);
+        if (isLive(it))
+          return launch(
+            `${titleFor(it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
+            toDisk,
+            (t, s) => downloadLive(t, it.url, s, t.title, it.referer, it.ctype),
+            el,
+          );
+      }
       if (!VIDEO_EXT.test(e) && !AUDIO_EXT.test(e)) {
         await resolveItem(it);
         e = extOfMime(it.ctype) || 'mp4';
@@ -4112,7 +4386,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (it.type === 'direct' || it.type === 'blob')
         return [
           this.row(
-            L('Özgün dosya', 'Original file'),
+            isLive(it) && !isFinite(v.duration) ? L('Canlı yayını kaydet', 'Record live stream') : L('Özgün dosya', 'Original file'),
             [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
             this.pick(() => download(it, settings.askWhere, v)),
           ),

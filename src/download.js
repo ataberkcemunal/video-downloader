@@ -1,9 +1,10 @@
 import { cat, u64, zeros } from './core/bytes.js';
 import { L, aes } from './core/env.js';
 import { getText, probe, request } from './core/net.js';
-import { BlobSink, mimeOf } from './core/sinks.js';
+import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { pool } from './core/tasks.js';
-import { AbortedError, DrmError, fmtTime, sleep } from './core/util.js';
+import { steadySleep } from './core/timer.js';
+import { AbortedError, DrmError, fmtTime } from './core/util.js';
 import { parseM3U8 } from './manifest/m3u8.js';
 import { makeDemuxer, sniff } from './media/index.js';
 import { Mp4Demuxer } from './media/mp4-demuxer.js';
@@ -133,7 +134,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
     yield* merged();
     for (const s of sources) s.lastSeg = s.segs[s.segs.length - 1];
     while (sources.some((s) => s.live) && !task.stopped && !task.signal.aborted) {
-      await Promise.race([sleep(Math.max(1000, sources[0].target * 500)), task.stopP]);
+      await Promise.race([steadySleep(Math.max(1000, sources[0].target * 500)), task.stopP]);
       for (const s of sources) {
         s.segs = [];
         if (!s.live || task.stopped) continue;
@@ -170,16 +171,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
       s.sink = i ? new BlobSink() : sink;
       s.name = `${base}${i ? L('.ses', '.audio') : ''}.${ext[s.type] || 'ts'}`;
     });
-    task.warn =
-      sources.length > 1
-        ? L(
-            'Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.',
-            'This codec can’t be merged, so audio and video were saved as separate files.',
-          )
-        : L(
-            'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
-            'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
-          );
+    task.warn = rawWarning(sources.length);
     await pool(task, jobs(), load, async ({ src, seg }, v) => {
       seg.p = null;
       task.done++;
@@ -299,6 +291,87 @@ export async function downloadDirect(task, url, sink, name, referer) {
       },
     });
     if (r.data?.length) await sink.write(r.data);
+  }
+  await sink.close(name, mimeOf(name.split('.').pop()));
+}
+
+/**
+ * Sonu olmayan HTTP yayını: kullanıcı bitirene ya da bağlantı kopana dek kaydeder.
+ * Tanınan türler MP4'e çevrilir, diğerleri geldiği gibi yazılır.
+ */
+export async function downloadLive(task, url, sink, name, referer, ctype) {
+  task.live = true;
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  task.signal.addEventListener('abort', stop);
+  task.stopP.then(stop);
+  let head = [],
+    size = 0,
+    type = null,
+    dem = null,
+    w = null,
+    raw = false;
+  /** Biçim anlaşılana dek veriyi biriktirir; `last`: yayın bitti, artık karar ver. */
+  const start = async (chunk, last) => {
+    if (chunk) {
+      head.push(chunk);
+      size += chunk.length;
+    }
+    let got = [];
+    try {
+      if (dem) got = chunk ? dem.push(chunk) : [];
+      else if (size >= 1024 || last) {
+        const all = cat(head);
+        type = sniff(all);
+        dem = makeDemuxer(type);
+        if (dem) got = dem.push(all);
+        else raw = !!type || last || size > 65536;
+      }
+      if (dem && last) got.push(...dem.flush());
+      if (dem?.unsupported?.size) raw = true;
+    } catch (e) {
+      if (e instanceof DrmError) throw e;
+      raw = true;
+    }
+    if (!got.length && (last || size > 8 << 20)) raw = true;
+    if (raw) await sink.write(cat(head));
+    else if (got.length) {
+      w = new Mp4Writer(sink);
+      await w.begin();
+      for (const b of got) await w.addBatch('v', b);
+    } else return;
+    head = [];
+  };
+  const feed = async (chunk) => {
+    await task.gate();
+    if (raw) await sink.write(chunk);
+    else if (!w) await start(chunk, false);
+    else for (const b of dem.push(chunk)) await w.addBatch('v', b);
+  };
+  try {
+    const r = await request(url, { referer, long: true, stream: true, signal: ac.signal, onBytes: (n) => task.addBytes(n), onChunk: feed });
+    if (r.data?.length) await feed(r.data);
+  } catch (e) {
+    if (task.signal.aborted) throw new AbortedError();
+    if (e instanceof DrmError || !size) throw task.stopped ? new Error(L('Henüz veri gelmedi', 'No data has arrived yet')) : e;
+    // Kopan yayında o ana kadar gelen kaybolmasın.
+    if (!task.stopped)
+      task.warn = L(
+        `Yayın yarıda kesildi (${e.message}); o ana kadarki bölüm kaydedildi.`,
+        `The stream was cut off (${e.message}). The part received so far was saved.`,
+      );
+  }
+  if (!size) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
+  task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+  if (!w && !raw) await start(null, true);
+  else if (w) for (const b of dem.flush()) await w.addBatch('v', b);
+  if (w) {
+    const { duration } = await w.finish();
+    task.note = fmtTime(duration);
+  } else {
+    task.note = '';
+    task.warn ||= rawWarning(1);
+    name = name.replace(/\.[^.]+$/, `.${extOfMime(ctype) || type || 'mp4'}`);
   }
   await sink.close(name, mimeOf(name.split('.').pop()));
 }

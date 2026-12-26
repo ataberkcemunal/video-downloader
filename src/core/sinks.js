@@ -80,12 +80,28 @@ const MIMES = {
   ogv: 'video/ogg',
   mkv: 'video/x-matroska',
   mov: 'video/quicktime',
+  flv: 'video/x-flv',
+  mpg: 'video/mpeg',
+  '3gp': 'video/3gpp',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
 };
 export const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
 export const extOfMime = (mime = '') => {
   const m = mime.split(';')[0].trim().toLowerCase();
   return Object.keys(MIMES).find((k) => MIMES[k] === m) || '';
 };
+/** MP4'e çevrilemeyen akış özgün biçimiyle yazıldığında gösterilen uyarı */
+export const rawWarning = (files) =>
+  files > 1
+    ? L(
+        'Kodek birleştirmeye uygun değil; ses ve görüntü ayrı dosyalara kaydedildi.',
+        'This codec can’t be merged, so audio and video were saved as separate files.',
+      )
+    : L(
+        'Kodek MP4’e çevrilemedi; özgün biçimiyle kaydedildi (VLC ile açılır).',
+        'This codec can’t be converted to MP4, so the original format was saved (opens in VLC).',
+      );
 export function saveBlob(blob, name) {
   const url = nativeCreateURL(blob);
   const a = document.createElement('a');

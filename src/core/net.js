@@ -13,6 +13,34 @@ const parseHeaders = (s) => {
   return o;
 };
 
+/** Yanıt gövdesini okur; `onChunk` varsa parçaları ona verir, yoksa biriktirip döndürür. */
+async function pump(body, o) {
+  const rd = body.getReader(),
+    parts = [];
+  let sinkFailed = false;
+  try {
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      o.onBytes?.(value.length);
+      if (!o.onChunk) parts.push(value);
+      else
+        try {
+          await o.onChunk(value);
+        } catch (e) {
+          sinkFailed = true;
+          throw e;
+        }
+    }
+  } catch (e) {
+    rd.cancel().catch(() => {});
+    if (o.signal?.aborted) throw new AbortedError();
+    if (o.onChunk && sinkFailed) throw e;
+    throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
+  }
+  return parts.length === 1 ? parts[0] : cat(parts);
+}
+
 async function viaPage(url, o, credentials) {
   let r;
   try {
@@ -31,29 +59,7 @@ async function viaPage(url, o, credentials) {
     return { status: r.status, headers };
   }
   if (!r.body) return { status: r.status, headers, data: new Uint8Array(await r.arrayBuffer()) };
-  const rd = r.body.getReader(),
-    parts = [];
-  let sinkFailed = false;
-  try {
-    for (;;) {
-      const { done, value } = await rd.read();
-      if (done) break;
-      o.onBytes?.(value.length);
-      if (!o.onChunk) parts.push(value);
-      else
-        try {
-          await o.onChunk(value);
-        } catch (e) {
-          sinkFailed = true;
-          throw e;
-        }
-    }
-  } catch (e) {
-    if (o.signal?.aborted) throw new AbortedError();
-    if (o.onChunk && sinkFailed) throw e;
-    throw o.onChunk ? new Error(L('Bağlantı koptu', 'The connection was lost')) : new HttpError(0);
-  }
-  return { status: r.status, headers, data: parts.length === 1 ? parts[0] : cat(parts) };
+  return { status: r.status, headers, data: await pump(r.body, o) };
 }
 function viaGM(url, o) {
   return new Promise((res, rej) => {
@@ -61,6 +67,7 @@ function viaGM(url, o) {
     if (o.range) headers.Range = `bytes=${o.range[0]}-${o.range[1]}`;
     let seen = 0,
       done = false,
+      reading = false,
       req = null;
     const finish = (fn, v) => {
       if (done) return;
@@ -78,31 +85,51 @@ function viaGM(url, o) {
       else finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders) });
       setTimeout(() => req?.abort?.(), 0);
     };
+    // Sonsuz yayında `onload` hiç gelmez; Tampermonkey gövdeyi akış olarak verir.
+    const live = (r) => {
+      if (!o.stream || reading || done || typeof r.response?.getReader !== 'function') return;
+      if (r.status >= 400) {
+        finish(rej, new HttpError(r.status));
+        req?.abort?.();
+        return;
+      }
+      reading = true;
+      pump(r.response, o).then(
+        (data) => finish(res, { status: r.status || 200, headers: parseHeaders(r.responseHeaders), data }),
+        (e) => finish(rej, e),
+      );
+    };
     if (o.signal?.aborted) return stop();
     o.signal?.addEventListener('abort', stop);
     req = GM_xmlhttpRequest({
       method: 'GET',
       url,
       headers,
-      responseType: 'arraybuffer',
+      responseType: o.stream ? 'stream' : 'arraybuffer',
       timeout: o.long ? 0 : 60000,
       // Kötü niyetli bir sayfa, listeye başka sitelerin adresini koyup oturumlu veriyi çektiremesin.
       anonymous: !sameSite(hostOf(url), hostOf(o.referer || location.href)),
-      onreadystatechange: early,
+      onloadstart: live,
+      onreadystatechange: (r) => {
+        early(r);
+        live(r);
+      },
       onprogress: (e) => {
         early(e);
-        if (!done && e.loaded > seen) {
+        if (!done && !o.stream && e.loaded > seen) {
           o.onBytes?.(e.loaded - seen);
           seen = e.loaded;
         }
       },
       onload: (r) => {
+        live(r);
+        if (reading) return;
         if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
         const data = r.response ? new Uint8Array(r.response) : zeros(0);
         if (data.length > seen) o.onBytes?.(data.length - seen);
         finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
       },
-      onerror: () => finish(rej, new HttpError(0)),
+      onerror: () => reading || finish(rej, new HttpError(0)),
       ontimeout: () => finish(rej, new HttpError(0)),
       onabort: () => finish(rej, new AbortedError()),
     });

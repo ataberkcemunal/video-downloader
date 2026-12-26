@@ -101,6 +101,39 @@ function* nals(b) {
     yield b.subarray(start, e);
   }
 }
+/** Annex B karesini MP4 örneğine çevirir; parametre setleri varsa örnek tanımını da verir. */
+export function avcFrame(body) {
+  const keep = [],
+    ps = [];
+  let key = false,
+    sps = null,
+    entry = null;
+  for (const n of nals(body)) {
+    const t = n[0] & 31;
+    if (t === 7) {
+      sps = n;
+      ps.push(n);
+    } else if (t === 8) ps.push(n);
+    else if (t === 5) {
+      key = true;
+      keep.push(n);
+    } else if (t && t !== 9 && t !== 12) keep.push(n);
+  }
+  if (sps && ps.length > 1) {
+    const pps = ps.filter((n) => (n[0] & 31) === 8);
+    const { w, h } = parseSps(sps);
+    const avcC = box(
+      'avcC',
+      [1, sps[1], sps[2], sps[3], 0xff, 0xe1],
+      u16(sps.length),
+      sps,
+      [pps.length],
+      ...pps.flatMap((n) => [u16(n.length), n]),
+    );
+    entry = videoEntry('avc1', w, h, avcC);
+  }
+  return { parts: keep.flatMap((n) => [u32(n.length), n]), key: key || !!sps, entry };
+}
 export function tsStart(b) {
   // Bazı siteler TS'in önüne sahte resim başlığı ekler; gerçek eşzamanlama noktasını ara.
   for (let i = 0; i < Math.min(b.length - 376, 65536); i++) if (b[i] === 0x47 && b[i + 188] === 0x47 && b[i + 376] === 0x47) return i;
@@ -214,42 +247,14 @@ export class TsDemuxer {
       if (r) this.aud.push(r);
       return;
     }
-    const keep = [],
-      ps = [];
-    let key = false,
-      sps = null;
-    for (const n of nals(body)) {
-      const t = n[0] & 31;
-      if (t === 7) {
-        sps = n;
-        ps.push(n);
-      } else if (t === 8) ps.push(n);
-      else if (t === 5) {
-        key = true;
-        keep.push(n);
-      } else if (t && t !== 9 && t !== 12) keep.push(n);
-    }
-    if (sps && ps.length > 1) {
-      const pps = ps.filter((n) => (n[0] & 31) === 8);
-      const { w, h } = parseSps(sps);
-      const avcC = box(
-        'avcC',
-        [1, sps[1], sps[2], sps[3], 0xff, 0xe1],
-        u16(sps.length),
-        sps,
-        [pps.length],
-        ...pps.flatMap((n) => [u16(n.length), n]),
-      );
-      const entry = videoEntry('avc1', w, h, avcC);
-      if (!this.vinfo || !same(this.vinfo.entries[0], entry)) this.vinfo = { kind: 'video', timescale: 90000, entries: [entry] };
-    }
-    if (!keep.length || !this.vinfo) return;
+    const { parts, key, entry } = avcFrame(body);
+    if (entry && (!this.vinfo || !same(this.vinfo.entries[0], entry))) this.vinfo = { kind: 'video', timescale: 90000, entries: [entry] };
+    if (!parts.length || !this.vinfo) return;
     if (pts === null) {
-      const l = this.vid[this.vid.length - 1];
-      if (l) for (const n of keep) l.parts.push(u32(n.length), n);
+      this.vid[this.vid.length - 1]?.parts.push(...parts);
       return;
     }
-    this.vid.push({ info: this.vinfo, pts, dts, k: key || !!sps, parts: keep.flatMap((n) => [u32(n.length), n]) });
+    this.vid.push({ info: this.vinfo, pts, dts, k: key, parts });
   }
   drain() {
     const out = [...this.aud];

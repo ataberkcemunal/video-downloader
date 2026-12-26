@@ -2,7 +2,16 @@
 # Test videolarını üretir: her 2 saniyede bir beyaz flaş + bip (ses/görüntü senkronu ölçümü için).
 set -e
 cd "$(dirname "$0")"
-[ -f .media/ok ] && exit 0
+canli() { # H.264 (B kareli) + Opus/AAC Matroska ve VP8 + Vorbis WebM; canlıdaki gibi süre bilgisi olmadan
+  [ -f .media/canli/ok ] && return
+  mkdir -p .media/canli
+  ffmpeg -hide_banner -loglevel error -y -i .media/direct.mp4 -c:v copy -c:a libopus -f matroska pipe:1 > .media/canli/h264-opus.mkv
+  ffmpeg -hide_banner -loglevel error -y -i .media/direct.mp4 -c copy -f matroska pipe:1 > .media/canli/h264-aac.mkv
+  ffmpeg -hide_banner -loglevel error -y -i .media/hevc/v.m3u8 -c:v copy -c:a libopus -f matroska pipe:1 > .media/canli/hevc-opus.mkv
+  ffmpeg -hide_banner -loglevel error -y -i .media/direct.mp4 -c:v libvpx -b:v 300k -g 50 -deadline realtime -cpu-used 8 -c:a vorbis -strict -2 -ac 2 -f webm pipe:1 > .media/canli/vp8-vorbis.webm
+  touch .media/canli/ok
+}
+[ -f .media/ok ] && { canli; exit 0; }
 rm -rf .media; mkdir -p .media; cd .media
 F="ffmpeg -hide_banner -loglevel error -y"
 $F -f lavfi -i "color=black:s=640x360:r=25:d=20,drawbox=w=100:h=100:x='mod(t*50,500)':y=200:c=red:t=fill,drawbox=c=white:t=fill:enable='lt(mod(t,2),0.12)'" \
@@ -35,3 +44,4 @@ printf '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="TR",DEFAULT=YES,URI=
 sed 's#<Representation#<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/><Representation#' dash/m.mpd > dash/drm.mpd
 sed "s/s3.ts/yok.ts/" ts/v.m3u8 > ts/eksik.m3u8
 touch ok
+cd ..; canli

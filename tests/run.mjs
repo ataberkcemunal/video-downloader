@@ -24,10 +24,11 @@ const MIME = {
   js: 'text/javascript',
   webm: 'video/webm',
 };
-let flaky = 0,
-  liveStart = 0;
+let flaky = 0;
+const liveStart = {}; // her canlı test kendi saatiyle başlar
 const hits = [];
 const yeni = [];
+let recorded = null; // Chrome'un ürettiği video/webm;codecs=h264
 function serve(req, res, cdn) {
   const u = new URL(req.url, 'http://x');
   if (cdn && !/localhost:8801/.test(req.headers.referer || '')) {
@@ -42,13 +43,28 @@ function serve(req, res, cdn) {
     return res.end(PAGES[u.pathname.slice(1)] || '<title>Boş</title>');
   }
   if (u.pathname === '/live.m3u8') {
-    liveStart ||= Date.now();
-    const n = Math.min(5, 2 + Math.floor((Date.now() - liveStart) / 1500));
+    const from = (liveStart[u.search] ||= Date.now());
+    const n = Math.min(5, 2 + Math.floor((Date.now() - from) / 1500));
     const first = Math.max(0, n - 3);
     let t = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${first}\n`;
     for (let i = first; i < n; i++) t += `#EXTINF:4,\n/ts/s${i}.ts\n`;
     res.writeHead(200, { 'content-type': MIME.m3u8 });
     return res.end(t);
+  }
+  // Boyutu bildirilmeyen, kendiliğinden bitmeyen yayın
+  if (u.pathname === '/canli') {
+    const body = u.searchParams.has('rec') ? recorded : fs.readFileSync(path.join(media, 'canli', u.searchParams.get('f')));
+    res.writeHead(200, { 'content-type': u.searchParams.get('t') || 'video/webm;codecs=h264,opus' });
+    const step = Math.ceil(body.length / 20);
+    let i = 0;
+    const timer = setInterval(() => {
+      if (i < body.length) res.write(body.subarray(i, (i += step)));
+      else if (u.searchParams.has('son')) res.end();
+      else if (u.searchParams.has('kop')) res.destroy();
+    }, 60);
+    req.on('close', () => clearInterval(timer));
+    res.on('close', () => clearInterval(timer));
+    return undefined;
   }
   if (u.pathname === '/yeni.user.js') {
     yeni.push({ range: req.headers.range, referer: req.headers.referer, cookie: req.headers.cookie });
@@ -141,6 +157,7 @@ PAGES['olcek.html'] =
   `<!doctype html><meta charset=utf-8><title>Tasarım</title><body style="margin:0"><iframe src="/kiosk.html" style="border:0;width:1080px;height:1920px;transform:scale(.41);transform-origin:0 0;position:absolute;left:100px;top:20px"></iframe>`;
 PAGES['eksik.html'] = get('/ts/eksik.m3u8');
 PAGES['live.html'] = get('/live.m3u8');
+PAGES['live-gizli.html'] = get('/live.m3u8?gizli');
 
 // ── Tarayıcı ──
 const src = fs
@@ -150,7 +167,7 @@ const src = fs
     'W.__vy={items,download,tasks,mseList,ui,settings,resolveItem,media,grabAll,releaseMemory,blobUrls,shadowRoots,extraMedia};',
   );
 const shim = `(()=>{const unsafeWindow=window;const GM_info=window.__store?.info;const GM_getValue=(k,d)=>k==='frameKey'?[...Array(32).keys()]:(window.__store?.[k]??d),GM_setValue=(k,v)=>{(window.__store??={})[k]=v},GM_registerMenuCommand=(t,f)=>{(window.__menu??=[]).push([t,f])},GM_setClipboard=(t)=>{window.__clip=t},GM_download=()=>{window.__gmdl=1};
-const GM_xmlhttpRequest=(o)=>{let dead=false;window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,responseText:new TextDecoder().decode(b),readyState:4};o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
+const GM_xmlhttpRequest=(o)=>{let dead=false;if(o.responseType==='stream')(window.__streams??=[]).push(o.url);window.__gm({url:o.url,headers:o.headers}).then(r=>{if(dead)return;if(r.err)return o.onerror({});const b=Uint8Array.from(atob(r.b64),c=>c.charCodeAt(0)).buffer;const x={status:r.status,responseHeaders:r.headers,response:b,responseText:new TextDecoder().decode(b),readyState:4};if(o.responseType==='stream'){o.onloadstart({...x,response:new Blob([b]).stream()});return}o.onreadystatechange?.({...x,readyState:2});o.onload(x)});return{abort(){dead=true}}};
 ${src}\n})();`;
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 
@@ -169,10 +186,13 @@ async function open(page, locale = 'tr-TR', store = null) {
   await ctx.exposeFunction('__gm', async ({ url, headers }) => {
     try {
       const r = await fetch(url, { headers });
+      // Boyut yoklaması: Tampermonkey gibi, gövdeyi beklemeden başlıkları ver.
+      const probing = headers.Range === 'bytes=0-0' && !r.headers.has('content-length');
+      if (probing) await r.body.cancel();
       return {
         status: r.status,
         headers: [...r.headers].map((h) => h.join(': ')).join('\r\n'),
-        b64: Buffer.from(await r.arrayBuffer()).toString('base64'),
+        b64: probing ? '' : Buffer.from(await r.arrayBuffer()).toString('base64'),
       };
     } catch {
       return { err: 1 };
@@ -315,6 +335,135 @@ test('hls-canli', async (id) => {
   const p = await open('live.html');
   await waitItem(p, 'hls');
   const { f } = await grab(p, id, async (q) => {
+    const r = dl('hls')(q);
+    await q.waitForTimeout(6500);
+    await q.evaluate(() => __vy.tasks[0].finishEarly());
+    return r;
+  });
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  return r.info;
+});
+// Sonu gelmeyen doğrudan yayın: "Bitir ve kaydet" o ana kadar geleni dosyaya yazar.
+const liveUrl = (q, host = 'localhost:8801') => `http://${host}/canli?${q}`;
+const addLive = (p, url) =>
+  p.evaluate((u) => {
+    const x = document.createElement('video');
+    x.id = 'v';
+    x.muted = true;
+    x.src = u;
+    x.style.cssText = 'width:640px;height:360px';
+    document.body.append(x);
+  }, url);
+const grabLive = (p, id, wait = 2200) =>
+  grab(p, id, async (q) => {
+    const r = dl('direct')(q);
+    await q.waitForTimeout(wait);
+    await q.evaluate(() => __vy.tasks[0].active && __vy.tasks[0].finishEarly());
+    return r;
+  });
+for (const [id, q, exp, warn] of [
+  ['h264-opus', 'f=h264-opus.mkv', {}],
+  ['h264-aac', 'f=h264-aac.mkv&t=video/x-matroska', {}],
+  ['hevc-opus', 'f=hevc-opus.mkv&t=video/x-matroska', { sync: false }],
+  ['kopan', 'f=h264-opus.mkv&kop', {}, /yarıda kesildi/],
+  ['vorbis-ham', 'f=vp8-vorbis.webm&t=video/webm', {}, /özgün biçimiyle/],
+]) {
+  test(`canli-${id}`, async (name) => {
+    const p = await open('bos.html');
+    await addLive(p, liveUrl(q));
+    await waitItem(p, 'direct');
+    const { f } = await grabLive(p, name);
+    const r = verify(f, exp);
+    const t = await p.evaluate(() => ({ warn: __vy.tasks[0].warn, status: __vy.tasks[0].status, live: __vy.tasks[0].live }));
+    assert(!r.bad.length, r.bad.join('; '));
+    assert(t.live && t.status === 'done' && (warn ? warn.test(t.warn) : !t.warn), JSON.stringify(t));
+    assert(f.endsWith(id === 'vorbis-ham' ? '.webm' : '.mp4'), f);
+    await p.context().close();
+    return r.info;
+  });
+}
+test('canli-baska-site-gm', async (id) => {
+  const p = await open('bos.html');
+  await addLive(p, liveUrl('f=h264-opus.mkv&son', 'localhost:8802'));
+  await waitItem(p, 'direct');
+  const { f } = await grabLive(p, id, 4000);
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  assert(await p.evaluate(() => window.__streams?.length), 'akış isteği yapılmadı');
+  return r.info;
+});
+test('canli-mediarecorder-h264', async (id) => {
+  const p = await open('kayit.html');
+  const b64 = await p.evaluate(async () => {
+    const r = new MediaRecorder(v.srcObject, { mimeType: 'video/webm;codecs=h264' }),
+      ch = [];
+    r.ondataavailable = (e) => ch.push(e.data);
+    r.start(200);
+    await new Promise((s) => setTimeout(s, 3000));
+    await new Promise((s) => {
+      r.onstop = s;
+      r.stop();
+    });
+    const u = new Uint8Array(await new Blob(ch).arrayBuffer());
+    let s = '';
+    for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192));
+    return btoa(s);
+  });
+  recorded = Buffer.from(b64, 'base64');
+  const q = await open('bos.html');
+  await addLive(q, liveUrl('rec&t=video/webm;codecs=h264'));
+  await waitItem(q, 'direct');
+  const { f } = await grabLive(q, id);
+  const j = JSON.parse(sh('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-of', 'json', f]).stdout).streams[0];
+  const err = sh('ffmpeg', ['-v', 'error', '-i', f, '-f', 'null', '-']).stderr.trim();
+  assert(
+    !err && j.codec_name === 'h264' && j.width === 640 && +j.nb_read_packets > 40,
+    `${JSON.stringify([j.width, j.nb_read_packets])} ${err}`,
+  );
+  return `${j.nb_read_packets} kare`;
+});
+test('canli-menu-metni', async () => {
+  const p = await open('kayit.html');
+  await p.evaluate(() => {
+    v.srcObject = null;
+    v.src = '/canli?f=vp8-vorbis.webm&t=video/webm';
+  });
+  await p.waitForFunction(() => v.readyState >= 2);
+  const b = await hoverPin(p, 'v');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  await p.waitForTimeout(900);
+  const m = await menuRows(p);
+  assert(/^Canlı yayını kaydet360p/.test(m.rows[0].t), m.rows.map((x) => x.t).join('|'));
+  return m.rows[0].t;
+});
+// MP4'e çevrilemeyen oynatıcı akışı özgün biçimiyle kaydedilir.
+test('mse-vorbis-ham', async (id) => {
+  const p = await open('bos.html');
+  await p.evaluate(async () => {
+    const x = document.body.appendChild(document.createElement('video')),
+      ms = new MediaSource();
+    x.src = URL.createObjectURL(ms);
+    await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
+    const sb = ms.addSourceBuffer('video/webm;codecs="vp8,vorbis"');
+    const d = await (await fetch('/canli/vp8-vorbis.webm')).arrayBuffer();
+    sb.appendBuffer(d);
+    await new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
+  });
+  const { f } = await grab(p, id, (q) => q.evaluate(() => __vy.download(__vy.mseList[0], false)));
+  const r = verify(f);
+  assert(!r.bad.length && f.endsWith('.webm'), `${f} ${r.bad.join('; ')}`);
+  return r.info;
+});
+// Gizli sekme: Chrome sayfa zamanlayıcılarını dakikada bire indirir; liste yine zamanında yenilenmeli.
+test('canli-arka-plan', async (id) => {
+  const p = await open('live-gizli.html');
+  await waitItem(p, 'hls');
+  const { f } = await grab(p, id, async (q) => {
+    await q.evaluate(() => {
+      const st = window.setTimeout;
+      window.setTimeout = (fn, ms, ...a) => st(fn, ms >= 1000 ? 60000 : ms, ...a);
+    });
     const r = dl('hls')(q);
     await q.waitForTimeout(6500);
     await q.evaluate(() => __vy.tasks[0].finishEarly());

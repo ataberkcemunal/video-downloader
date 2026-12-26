@@ -123,6 +123,9 @@ export function resolveItem(it) {
     view.changed();
   })());
 }
+/** Doğrudan adres, boyutu bildirilmeyen bir medya yayını mı? */
+export const isLive = (it) =>
+  it.type === 'direct' && it.state === 'ok' && !it.size && /^(video|audio)\/|\/ogg$|octet-stream/.test(it.ctype || '');
 /** Seçili kalite için kullanılabilir ses izleri */
 export const audiosFor = (it) => {
   if (it.mpd) return it.audios;

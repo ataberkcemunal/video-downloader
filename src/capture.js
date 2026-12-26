@@ -1,6 +1,6 @@
 import { L, W } from './core/env.js';
 import { media } from './core/media-elements.js';
-import { mimeOf } from './core/sinks.js';
+import { BlobSink, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { AbortedError, DrmError, fmtTime, nextId, sleep, wrap } from './core/util.js';
 import { view } from './core/view.js';
 import { makeDemuxer, sniff } from './media/index.js';
@@ -194,11 +194,63 @@ export function hookMse() {
   });
 }
 
+const typeOfMime = (mime, data) =>
+  /webm|matroska/.test(mime)
+    ? 'webm'
+    : /mp4/.test(mime)
+      ? 'mp4'
+      : /mp2t/.test(mime)
+        ? 'ts'
+        : /aac/.test(mime)
+          ? 'aac'
+          : /^audio\/mpeg/.test(mime)
+            ? 'mp3'
+            : sniff(data);
+/** İlk örnek çıkana dek dener: bu iz MP4'e çevrilebiliyor mu? */
+async function convertible(rec) {
+  let dem = null;
+  for (const e of rec.log) {
+    if (e.abort) continue;
+    const data = new Uint8Array(await e.blob.arrayBuffer());
+    dem ||= makeDemuxer(typeOfMime(e.mime, data));
+    if (!dem) return false;
+    try {
+      const got = dem.push(data);
+      if (dem.unsupported?.size) return false;
+      if (got.length) return true;
+    } catch (err) {
+      if (err instanceof DrmError) throw err;
+      return false;
+    }
+  }
+  return true;
+}
+/** Yakalanan izleri oynatıcıya verildiği biçimde, her birini ayrı dosyaya yazar. */
+async function saveRaw(task, recs, sink, name) {
+  task.total = recs.reduce((n, r) => n + r.log.length, 0);
+  task.warn = rawWarning(recs.length);
+  for (const [i, r] of recs.entries()) {
+    const out = i ? new BlobSink() : sink;
+    for (const e of [...r.log]) {
+      await task.gate();
+      task.done++;
+      if (!e.abort) await out.write(new Uint8Array(await e.blob.arrayBuffer()));
+    }
+    const file = name.replace(/\.[^.]+$/, `${i ? `.${i + 1}` : ''}.${extOfMime(r.mime) || 'mp4'}`);
+    await out.close(file, mimeOf(file.split('.').pop()));
+  }
+}
+
 export async function downloadCapture(task, cap, sink, name) {
   cap.busy = true;
   try {
     const recs = cap.buffers.filter((b) => b.log.length);
     if (!recs.length) throw new Error(L('Henüz yakalanmış veri yok', 'Nothing has been captured yet'));
+    for (const r of recs)
+      if (!(await convertible(r))) {
+        await saveRaw(task, recs, sink, name);
+        return;
+      }
     const all = recs.flatMap((r, i) => r.log.map((e) => ({ r, e, i }))).sort((a, b) => a.e.n - b.e.n);
     const w = new Mp4Writer(sink);
     await w.begin();
@@ -214,21 +266,14 @@ export async function downloadCapture(task, cap, sink, name) {
       }
       const data = new Uint8Array(await e.blob.arrayBuffer());
       if (!s || s.mime !== e.mime) {
-        const type = /webm/.test(e.mime)
-          ? 'webm'
-          : /mp4/.test(e.mime)
-            ? 'mp4'
-            : /mp2t/.test(e.mime)
-              ? 'ts'
-              : /aac/.test(e.mime)
-                ? 'aac'
-                : sniff(data);
+        const type = typeOfMime(e.mime, data);
         const dem = makeDemuxer(type);
         if (!dem) throw new Error(L(`Desteklenmeyen akış türü: ${e.mime}`, `Unsupported stream type: ${e.mime}`));
         state.set(r, (s = { dem, mime: e.mime }));
       }
       for (const b of s.dem.push(data)) await w.addBatch(i, b, e.off || 0);
     }
+    for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(recs.indexOf(r), b, r.log.at(-1).off || 0);
     const { tracks, duration } = await w.finish();
     if (tracks.some((t) => t.entries.length > 1))
       task.warn = L(

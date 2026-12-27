@@ -47,6 +47,7 @@ function start() {
   Object.assign(view, {
     changed: () => ui.changed(),
     toast: (m) => ui.toast(m),
+    say: (m) => ui.say(m),
     forget: (key) => {
       items.delete(key);
       ui.changed();

@@ -31,6 +31,7 @@ export const menu = {
     };
     if (this.view === 'set') {
       this.fill(el, 'set', () => this.settingsRows(go('more')));
+      this.refresh(el);
       return;
     }
     const it = itemOf(v),

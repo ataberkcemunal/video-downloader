@@ -55,7 +55,7 @@ export const fmtSize = (n) => {
     n /= 1024;
     i++;
   }
-  return `${n.toFixed(i && n < 100 ? 1 : 0)} ${u[i]}`;
+  return `${n.toFixed(i && n < 100 ? 1 : 0).replace('.', L(',', '.'))} ${u[i]}`;
 };
 export const fmtTime = (s) => {
   if (!isFinite(s) || s < 0) return '';

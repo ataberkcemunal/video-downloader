@@ -375,6 +375,7 @@ test('hls-canli-bozuk-parca', async (id) => {
   assert(!r.bad.length, r.bad.join('; '));
   const t = await p.evaluate(() => ({ status: __vy.tasks[0].status, warn: __vy.tasks[0].warn, retry: !!__vy.tasks[0].retry }));
   assert(t.status === 'done' && /yarıda kesildi/.test(t.warn) && !t.retry, JSON.stringify(t));
+  assert(await p.evaluate(() => __vy.ui.toasts.textContent.includes(__vy.tasks[0].warn)), 'uyarı bitince gösterilmedi');
   return r.info;
 });
 test('canli-duraklayinca-devam', async () => {
@@ -771,7 +772,7 @@ test('mini-menu-kalite', async (id) => {
 for (const [id, page, vid, want] of [
   ['tek-dosya', 'akis.html', 'v4', /^Özgün dosya360p · MP4/],
   ['tek-akis', 'akis.html', 'v3', /^Özgün kalite360p$/],
-  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p0:20 · ~[\d.]+ KB$/],
+  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p0:20 · ~[\d,]+ KB$/],
   ['blob', 'blob.html', 'v', /^Özgün dosya360p · /],
   ['kayit', 'kayit.html', 'v', /^Kaydı başlat360p · gerçek zamanlı$/],
 ]) {
@@ -801,7 +802,7 @@ test('yakalanan-boyut-sure', async () => {
   const first = await menuRows(p);
   await shot(p, 'yakalanan');
   assert(
-    /^Canlı yayını kaydet360p$/.test(first.rows[0].t) && /^Yakalanan kısmı indir360p0:\d\d · [\d.]+ KB$/.test(first.rows[1].t),
+    /^Canlı yayını kaydet360p$/.test(first.rows[0].t) && /^Yakalanan kısmı indir360p0:\d\d · [\d,]+ KB$/.test(first.rows[1].t),
     first.rows.map((x) => x.t).join('|'),
   );
   assert(first.w <= 215, `menü genişliği ${first.w}`);
@@ -1157,7 +1158,7 @@ test('kose-etiketi', async () => {
   });
   await shot(p, 'etiket-kayit');
   assert(
-    JSON.stringify(seen.map((x) => x[0])) === JSON.stringify(['Duraklatıldı', '%45', '5.0 MB', '12:34 · 480 MB']),
+    JSON.stringify(seen.map((x) => x[0])) === JSON.stringify(['Duraklatıldı', '%45', '5,0 MB', '12:34 · 480 MB']),
     JSON.stringify(seen),
   );
   assert(/rec on/.test(seen[3][1]) && seen.every((x) => Math.abs(x[2] - 14) < 1 && x[3] < 180), JSON.stringify(seen));
@@ -1641,6 +1642,60 @@ test('klavye-ve-ekran-okuyucu', async () => {
   await p.keyboard.press('Escape');
   await p.waitForTimeout(200);
   assert(await p.evaluate(() => __vy.ui.dockMenu.hidden), 'Escape kapatmadı');
+});
+test('arayuz-durumlari', async (id) => {
+  const p = await open('norange.html');
+  await p.waitForFunction(() => document.querySelector('video').readyState >= 2);
+  await p.evaluate(() => {
+    document.documentElement.dir = 'rtl';
+    window.v = document.querySelector('video');
+    __vy.ui.openPanel();
+  });
+  await p.waitForTimeout(300);
+  // Panel kartları köşe etiketinin renk ve boyutunu almamalı.
+  const card = await p.evaluate(() => {
+    const c = __vy.ui.cards.get(v),
+      s = c.go.firstChild;
+    return [getComputedStyle(s).color, s.getBoundingClientRect().width, c.getAttribute('role'), c.getAttribute('aria-label')];
+  });
+  assert(card.join('|') === 'rgb(244, 246, 248)|20|group|Deneme', JSON.stringify(card));
+  const root = await p.evaluate(() => [__vy.ui.wrap.lang, getComputedStyle(__vy.ui.wrap).direction]);
+  assert(root.join() === 'tr,ltr', root.join());
+  await p.screenshot({ path: path.join(out, `${id}.png`) });
+
+  // Menüdeki ana seçeneğin adı kesilmemeli.
+  const cut = await p.evaluate(async () => {
+    __vy.ui.dockOpen = null;
+    __vy.ui.toggleMenu(v);
+    await new Promise((r) => setTimeout(r, 400));
+    return [...__vy.ui.pins.get(v).menu.querySelectorAll('button b')]
+      .filter((b) => b.scrollWidth > b.clientWidth)
+      .map((b) => b.textContent);
+  });
+  assert(!cut.length, `kesilen: ${cut}`);
+
+  // Duraklayan canlı kayıtta tıklama kaydı bitirir; ipucu bunu söylemeli.
+  await p.route(/\.mp4/, () => {});
+  const held = await p.evaluate(async () => {
+    __vy.ui.pinClick(v);
+    while (!__vy.tasks[0]) await new Promise((r) => setTimeout(r, 50));
+    const t = __vy.tasks[0];
+    Object.assign(t, { status: 'pause', live: true });
+    __vy.ui.waiting.clear();
+    __vy.ui.render();
+    await new Promise((r) => setTimeout(r, 200));
+    const live = __vy.ui.pins.get(v).go.title;
+    Object.assign(t, { live: false, total: 10, done: 4 });
+    __vy.ui.closeMenus();
+    __vy.ui.dockGo.click();
+    const bar = __vy.ui.dockMenu.querySelector('[role=progressbar]');
+    return [live, __vy.ui.dockGo.getAttribute('aria-expanded'), bar?.getAttribute('aria-valuenow')];
+  });
+  assert(/bitirip kaydetmek/.test(held[0]) && held[1] === 'true' && held[2] === '40', JSON.stringify(held));
+  await p.evaluate(() => __vy.ui.dockMenu.querySelector('button').focus());
+  await p.keyboard.press('Escape');
+  const back = await p.evaluate(() => __vy.ui.root.activeElement === __vy.ui.dockGo && __vy.ui.dockGo.getAttribute('aria-expanded'));
+  assert(back === 'false', `odak köşe düğmesine dönmedi: ${back}`);
 });
 test('yeni-surum-bildirimi', async (id) => {
   const info = { script: { version: '9.9.0', downloadURL: 'http://localhost:8801/yeni.user.js' } };

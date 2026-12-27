@@ -237,7 +237,9 @@ export const pin = {
         ? t.live
           ? 'live'
           : 'run'
-        : t.status;
+        : t.status === 'pause' && t.live
+          ? 'held'
+          : t.status;
     if (b._st !== st) {
       b._st = st;
       const [cls, ic, tip] = {
@@ -247,6 +249,7 @@ export const pin = {
         run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
         live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
         pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')],
+        held: ['bad', 'bad', L('Duraklatıldı — bitirip kaydetmek için tıkla', 'Paused. Click to finish and save')],
         done: ['ok', 'ok', L('İndirildi', 'Downloaded')],
         err: ['bad', 'bad', L('İndirilemedi — ayrıntı için tıkla', 'Download failed. Click for details')],
       }[st];

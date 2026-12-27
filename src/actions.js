@@ -36,6 +36,9 @@ async function launch(name, toDisk, run, el) {
   try {
     await run(task, sink);
     task.status = 'done';
+    // Biten görevin satırı kapanır; dosyanın eksik ya da ayrı olduğu bilgisi onunla kaybolmasın.
+    if (task.warn) view.toast(task.warn);
+    else if (!task.cut) view.say(L(`İndirildi: ${name}`, `Downloaded: ${name}`));
     if (task.cut)
       view.toast(L('Yayın kesildi; kayıt bitirildi ve dosya kaydedildi.', 'The stream stopped. The recording was finished and saved.'));
   } catch (e) {

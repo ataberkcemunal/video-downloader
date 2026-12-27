@@ -309,7 +309,7 @@
       n /= 1024;
       i++;
     }
-    return `${n.toFixed(i && n < 100 ? 1 : 0)} ${u[i]}`;
+    return `${n.toFixed(i && n < 100 ? 1 : 0).replace('.', L(',', '.'))} ${u[i]}`;
   };
   const fmtTime = (s) => {
     if (!isFinite(s) || s < 0) return '';
@@ -574,7 +574,7 @@
    * Çekirdek modüller arayüzü tanımaz; değişikliği buradan bildirir.
    * Gerçek işlevleri açılışta `main.js` bağlar.
    */
-  const view = { changed() {}, toast(_message) {}, forget(_key) {} };
+  const view = { changed() {}, toast(_message) {}, say(_message) {}, forget(_key) {} };
 
   const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
   const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
@@ -3310,7 +3310,7 @@
   const CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0}
-.r{--fg:#f4f6f8;--mut:#a9b2bd;--line:#ffffff1f;--hov:#ffffff1a;--ac:#5fe3b3;--err:#ff8f86;--glass:#14171cd9;font:12.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg)}
+.r{--fg:#f4f6f8;--mut:#bac2cc;--line:#ffffff1f;--edge:#ffffff66;--hov:#ffffff1a;--ac:#5fe3b3;--err:#ff8f86;--glass:#14171cd9;font:12.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);color-scheme:dark}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
@@ -3321,30 +3321,30 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .pin .cap{transition:background-color .15s}
 .pin.idle:not(:focus-within,.open) .cap{background:#14171cb8}
 .go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
-.more{display:grid;place-items:center;width:22px;border-radius:0 11px 11px 0;color:var(--mut)}
+.more{display:grid;place-items:center;width:24px;border-radius:0 11px 11px 0;color:var(--mut)}
 .more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
 .more[aria-expanded=true] svg{transform:rotate(180deg)}
 .go:hover,.more:hover{background:var(--hov);color:var(--fg)}
-.pin .go,.pin .more,.dock .go{transition:background-color .15s,color .15s}.pin .go:hover,.pin .more:hover,.dock .go:hover{background:#08090ce0}
+.pin .go,.pin .more,.dock>.cap .go{transition:background-color .15s,color .15s}.pin .go:hover,.pin .more:hover,.dock>.cap .go:hover{background:#08090ce0}
 .pin .more{box-shadow:inset 1px 0 var(--line)}
 .pin .go>svg:first-child{transition:transform .15s}.pin .go:hover>svg:first-child{transform:scale(1.12)}
 .go .a{transition:transform .18s}.go:hover .a{transform:translateY(1.5px)}
 .go .ring{position:absolute;inset:3px 4px;width:30px;height:28px;stroke:var(--ac);stroke-width:2;transform:rotate(-90deg)}
 .go .ring circle:first-child{stroke:var(--line)}
 .go .ring circle:last-child{transition:stroke-dashoffset .3s}
-.busy .go>svg:first-child{width:14px;height:14px}
+.busy>.cap .go>svg:first-child{width:14px;height:14px}
 .spin .ring{animation:s 1s linear infinite}
-.rec .go svg:first-child{stroke:var(--err)}.rec .go svg:first-child path:last-child{fill:var(--err)}
-.ok .go{color:var(--ac)}.bad .go{color:var(--err)}
+.rec>.cap .go svg:first-child{stroke:var(--err)}.rec>.cap .go svg:first-child path:last-child{fill:var(--err)}
+.ok>.cap .go{color:var(--ac)}.bad>.cap .go{color:var(--err)}
 @keyframes s{to{transform:rotate(270deg)}}
-@media(prefers-reduced-motion:reduce){.dock.on .go svg path:last-child{animation:none!important}*{transition:none!important}.spin .ring{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.dock.on>.cap svg path:last-child{animation:none!important}*{transition:none!important}.spin .ring{animation-duration:3s}}
 .menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .menu.up{top:auto;bottom:42px}
 .dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
-.dock .cap{width:max-content;height:32px;margin-left:auto;border-radius:16px}
-.dock .go{display:flex;align-items:center;gap:6px;width:auto;padding:0 12px 0 9px;border-radius:15px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dock .go svg{width:16px;height:16px}.dock.down .go svg{color:var(--ac)}.dock.bad .go{color:var(--fg)}.dock.bad .go svg{color:var(--err)}
-.dock.on .go svg path:last-child{animation:b 1.6s ease-in-out infinite}
+.dock>.cap{width:max-content;height:32px;margin-left:auto;border-radius:16px}
+.dock>.cap .go{display:flex;align-items:center;gap:6px;width:auto;padding:0 12px 0 9px;border-radius:15px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dock>.cap svg{width:16px;height:16px}.dock.down>.cap svg{color:var(--ac)}.dock.bad>.cap .go{color:var(--fg)}.dock.bad>.cap svg{color:var(--err)}
+.dock.on>.cap svg path:last-child{animation:b 1.6s ease-in-out infinite}
 @keyframes b{50%{opacity:.25}}
 .dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
 .dock .menu.panel{width:min(318px,calc(100vw - 28px));max-height:min(420px,70vh);padding-top:0}
@@ -3365,7 +3365,8 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
-.i small{white-space:nowrap}
+.i small{white-space:nowrap}.i .d{white-space:normal}
+button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i small:empty{display:none}
 .i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
 label.i{cursor:pointer;align-items:center}
@@ -3374,12 +3375,15 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
 .act{display:flex;gap:2px;padding-bottom:2px}.act button{flex:1;padding:5px 6px;border-radius:7px}.act button:hover{background:var(--hov)}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
-input[type=number]{width:62px;border:1px solid var(--line);border-radius:6px;background:#0004;padding:2px 5px}
-select{width:100%;border:1px solid var(--line);border-radius:7px;background:#23272e;padding:4px 6px}
+input[type=number]{width:62px;border:1px solid var(--edge);border-radius:6px;background:#0004;padding:2px 5px}
+select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#23272e;padding:4px 6px}
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
 .toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
-@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock .cap{height:44px;border-radius:22px}.dock .go{width:auto;padding:0 16px 0 13px;border-radius:21px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
+@media(max-width:680px){.toasts{bottom:56px}}
+@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock>.cap{height:44px;border-radius:22px}.dock>.cap .go{width:auto;padding:0 16px 0 13px;border-radius:21px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
+@media(pointer:coarse) and (max-width:680px){.toasts{bottom:68px}}
 @media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
 @media print{.r{display:none}}
 [hidden]{display:none!important}`;
@@ -3807,6 +3811,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     try {
       await run(task, sink);
       task.status = 'done';
+      // Biten görevin satırı kapanır; dosyanın eksik ya da ayrı olduğu bilgisi onunla kaybolmasın.
+      if (task.warn) view.toast(task.warn);
+      else if (!task.cut) view.say(L(`İndirildi: ${name}`, `Downloaded: ${name}`));
       if (task.cut)
         view.toast(L('Yayın kesildi; kayıt bitirildi ve dosya kaydedildi.', 'The stream stopped. The recording was finished and saved.'));
     } catch (e) {
@@ -3967,6 +3974,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       };
       if (this.view === 'set') {
         this.fill(el, 'set', () => this.settingsRows(go('more')));
+        this.refresh(el);
         return;
       }
       const it = itemOf(v),
@@ -4253,7 +4261,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           sub = h('div', { className: 'sub', hidden: true });
         c = h(
           'div',
-          { className: 'card', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) },
+          { className: 'card', role: 'group', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) },
           thumb,
           text,
           h('div', { className: 'cap' }, go, more),
@@ -4271,7 +4279,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         const e = c.querySelector(q);
         if (e.textContent !== x) e.textContent = x;
       };
-      set('.name', v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video');
+      const name = v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video';
+      set('.name', name);
+      if (c.getAttribute('aria-label') !== name) c.setAttribute('aria-label', name);
       set(
         '.meta',
         t?.active
@@ -4563,7 +4573,9 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           ? t.live
             ? 'live'
             : 'run'
-          : t.status;
+          : t.status === 'pause' && t.live
+            ? 'held'
+            : t.status;
       if (b._st !== st) {
         b._st = st;
         const [cls, ic, tip] = {
@@ -4573,6 +4585,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
           live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
           pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')],
+          held: ['bad', 'bad', L('Duraklatıldı — bitirip kaydetmek için tıkla', 'Paused. Click to finish and save')],
           done: ['ok', 'ok', L('İndirildi', 'Downloaded')],
           err: ['bad', 'bad', L('İndirilemedi — ayrıntı için tıkla', 'Download failed. Click for details')],
         }[st];
@@ -4624,9 +4637,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
    */
   const rows = {
     /** `detail` işlevi alt satırın metnini verir; metin satır yeniden kurulmadan `refresh` ile tazelenir. */
+    detail(text) {
+      const el = h('small', { className: 'd' });
+      el.detail = text;
+      return el;
+    },
     row(label, sub, onclick, title, detail) {
-      const more = detail && h('small', { className: 'd' });
-      if (more) more.detail = detail;
+      const more = detail && this.detail(detail);
       return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''), more);
     },
     refresh(el) {
@@ -4706,7 +4723,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const box = (t.box ||= h('div', {}));
       this.fill(box, [t.status, t.warn, live, t.stopped].join('|'), () => [
         h('div', { className: 'i', title: t.title }, h('b', {}, t.title), h('small', {})),
-        t.active && !live && h('div', { className: 'bar' }, h('i', {})),
+        t.active &&
+          !live &&
+          h(
+            'div',
+            { className: 'bar', role: 'progressbar', 'aria-label': L('İndirme', 'Download'), 'aria-valuemin': 0, 'aria-valuemax': 100 },
+            h('i', {}),
+          ),
         h('div', { className: t.status === 'err' ? 'n bad' : 'n' }),
         t.warn && this.note(t.warn),
         t.active &&
@@ -4758,7 +4781,10 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       ]);
       box.querySelector('small').textContent = pct ? L(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`) : '';
       const bar = box.querySelector('.bar i');
-      if (bar) bar.style.width = `${pct}%`;
+      if (bar) {
+        bar.style.width = `${pct}%`;
+        if (t.total) bar.parentElement.setAttribute('aria-valuenow', String(Math.floor(pct)));
+      }
       const left = t.status === 'run' && t.done > 2 && pct ? (((Date.now() - t.started) / t.done) * (t.total - t.done)) / 1000 : 0;
       box.querySelector('.n').textContent =
         [
@@ -4800,9 +4826,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
         num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)')),
         this.check('notify', L('Yeni sürümü bildir', 'Notify me about updates')),
         this.updateRow(),
-        this.check(
-          'mse',
-          L('Oynatıcı akışını yakala', 'Capture player stream'),
+        this.check('mse', L('Oynatıcı akışını yakala', 'Capture player stream'), '', () =>
           L('Sayfa yenilenince geçerli olur', 'Takes effect after you reload the page'),
         ),
         this.row(
@@ -4812,16 +4836,18 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
             setDisabled(HOST, true);
             location.reload();
           },
-          L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
+          '',
+          () => L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
         ),
       ];
     },
-    check(k, label, title) {
+    check(k, label, title, detail) {
       return h(
         'label',
         { className: 'i', title: title || '' },
         h('b', {}, label),
         h('input', { type: 'checkbox', checked: settings[k], onchange: (e) => saveSetting({ [k]: e.target.checked }) }),
+        detail && this.detail(detail),
       );
     },
   };
@@ -4872,6 +4898,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
           className: 'go',
           title: L('İndirmeler', 'Downloads'),
           'aria-label': L('İndirmeler', 'Downloads'),
+          'aria-expanded': 'false',
           onclick: () => {
             this.dockOpen = this.dockOpen === 'tasks' ? null : 'tasks';
             this.highlight(null);
@@ -4886,7 +4913,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.mark = h('div', { className: 'mark', hidden: true });
       // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
       this.toasts = h('div', { className: 'toasts', role: 'status' });
-      this.wrap = h('div', { className: 'r' }, this.mark, this.dock, this.toasts);
+      // Sayfanın dili ve yazım yönü (ör. Arapça) arayüze geçmesin.
+      this.wrap = h('div', { className: 'r', lang: L('tr', 'en'), dir: 'ltr' }, this.mark, this.dock, this.toasts);
       root.append(this.wrap);
       this.root = root;
       // Sayfanın kısayolları menüde yazarken tetiklenmesin.
@@ -4918,7 +4946,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       this.render();
     },
     escape() {
-      const back = this.pins.get(this.menuFor)?.more;
+      const back = this.dockOpen === 'tasks' ? this.dockGo : this.pins.get(this.menuFor)?.more;
       this.dockOpen = null;
       this.highlight(null);
       this.closeMenus();
@@ -4958,6 +4986,13 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       const t = h('div', { className: 'toast glass' }, msg);
       this.toasts.append(t);
       setTimeout(() => t.remove(), Math.max(5000, msg.length * 80));
+    },
+    /** Ekranda zaten görünen bir sonucu yalnızca ekran okuyucuya duyurur. */
+    say(msg) {
+      if (!this.ready) return;
+      const t = h('div', { className: 'sr' }, msg);
+      this.toasts.append(t);
+      setTimeout(() => t.remove(), 5000);
     },
     openPanel() {
       this.init();
@@ -5027,7 +5062,8 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
       if (this.dockOpen === 'panel') {
         this.dockMenu.setAttribute('role', 'dialog');
         this.dockMenu.setAttribute('aria-label', L('Video Yakalayıcı', 'Video Downloader'));
-      } else this.dockMenu.removeAttribute('role');
+      } else for (const a of ['role', 'aria-label']) this.dockMenu.removeAttribute(a);
+      this.dockGo.setAttribute('aria-expanded', String(this.dockOpen === 'tasks'));
       this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
       this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
       this.paintTag(act, sized);
@@ -5081,6 +5117,7 @@ select{width:100%;border:1px solid var(--line);border-radius:7px;background:#232
     Object.assign(view, {
       changed: () => ui.changed(),
       toast: (m) => ui.toast(m),
+      say: (m) => ui.say(m),
       forget: (key) => {
         items.delete(key);
         ui.changed();

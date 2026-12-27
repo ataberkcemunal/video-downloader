@@ -117,7 +117,7 @@ export const panel = {
         sub = h('div', { className: 'sub', hidden: true });
       c = h(
         'div',
-        { className: 'card', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) },
+        { className: 'card', role: 'group', onpointerenter: () => this.highlight(v), onpointerleave: () => this.highlight(null) },
         thumb,
         text,
         h('div', { className: 'cap' }, go, more),
@@ -135,7 +135,9 @@ export const panel = {
       const e = c.querySelector(q);
       if (e.textContent !== x) e.textContent = x;
     };
-    set('.name', v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video');
+    const name = v.getAttribute('aria-label') || v.title || (it?.page === '' ? it.title : '') || document.title || 'Video';
+    set('.name', name);
+    if (c.getAttribute('aria-label') !== name) c.setAttribute('aria-label', name);
     set(
       '.meta',
       t?.active

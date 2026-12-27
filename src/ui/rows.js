@@ -13,9 +13,13 @@ import { installUpdate, newVersion } from '../update.js';
  */
 export const rows = {
   /** `detail` işlevi alt satırın metnini verir; metin satır yeniden kurulmadan `refresh` ile tazelenir. */
+  detail(text) {
+    const el = h('small', { className: 'd' });
+    el.detail = text;
+    return el;
+  },
   row(label, sub, onclick, title, detail) {
-    const more = detail && h('small', { className: 'd' });
-    if (more) more.detail = detail;
+    const more = detail && this.detail(detail);
     return h('button', { className: 'i', title: title || '', onclick }, h('b', {}, label), h('small', {}, sub || ''), more);
   },
   refresh(el) {
@@ -95,7 +99,13 @@ export const rows = {
     const box = (t.box ||= h('div', {}));
     this.fill(box, [t.status, t.warn, live, t.stopped].join('|'), () => [
       h('div', { className: 'i', title: t.title }, h('b', {}, t.title), h('small', {})),
-      t.active && !live && h('div', { className: 'bar' }, h('i', {})),
+      t.active &&
+        !live &&
+        h(
+          'div',
+          { className: 'bar', role: 'progressbar', 'aria-label': L('İndirme', 'Download'), 'aria-valuemin': 0, 'aria-valuemax': 100 },
+          h('i', {}),
+        ),
       h('div', { className: t.status === 'err' ? 'n bad' : 'n' }),
       t.warn && this.note(t.warn),
       t.active &&
@@ -147,7 +157,10 @@ export const rows = {
     ]);
     box.querySelector('small').textContent = pct ? L(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`) : '';
     const bar = box.querySelector('.bar i');
-    if (bar) bar.style.width = `${pct}%`;
+    if (bar) {
+      bar.style.width = `${pct}%`;
+      if (t.total) bar.parentElement.setAttribute('aria-valuenow', String(Math.floor(pct)));
+    }
     const left = t.status === 'run' && t.done > 2 && pct ? (((Date.now() - t.started) / t.done) * (t.total - t.done)) / 1000 : 0;
     box.querySelector('.n').textContent =
       [
@@ -189,9 +202,7 @@ export const rows = {
       num('mseLimitMB', L('Akış belleği (MB)', 'Stream memory (MB)')),
       this.check('notify', L('Yeni sürümü bildir', 'Notify me about updates')),
       this.updateRow(),
-      this.check(
-        'mse',
-        L('Oynatıcı akışını yakala', 'Capture player stream'),
+      this.check('mse', L('Oynatıcı akışını yakala', 'Capture player stream'), '', () =>
         L('Sayfa yenilenince geçerli olur', 'Takes effect after you reload the page'),
       ),
       this.row(
@@ -201,16 +212,18 @@ export const rows = {
           setDisabled(HOST, true);
           location.reload();
         },
-        L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
+        '',
+        () => L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
       ),
     ];
   },
-  check(k, label, title) {
+  check(k, label, title, detail) {
     return h(
       'label',
       { className: 'i', title: title || '' },
       h('b', {}, label),
       h('input', { type: 'checkbox', checked: settings[k], onchange: (e) => saveSetting({ [k]: e.target.checked }) }),
+      detail && this.detail(detail),
     );
   },
 };

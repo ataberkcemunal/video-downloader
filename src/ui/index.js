@@ -59,6 +59,7 @@ export const ui = {
         className: 'go',
         title: L('İndirmeler', 'Downloads'),
         'aria-label': L('İndirmeler', 'Downloads'),
+        'aria-expanded': 'false',
         onclick: () => {
           this.dockOpen = this.dockOpen === 'tasks' ? null : 'tasks';
           this.highlight(null);
@@ -73,7 +74,8 @@ export const ui = {
     this.mark = h('div', { className: 'mark', hidden: true });
     // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
     this.toasts = h('div', { className: 'toasts', role: 'status' });
-    this.wrap = h('div', { className: 'r' }, this.mark, this.dock, this.toasts);
+    // Sayfanın dili ve yazım yönü (ör. Arapça) arayüze geçmesin.
+    this.wrap = h('div', { className: 'r', lang: L('tr', 'en'), dir: 'ltr' }, this.mark, this.dock, this.toasts);
     root.append(this.wrap);
     this.root = root;
     // Sayfanın kısayolları menüde yazarken tetiklenmesin.
@@ -105,7 +107,7 @@ export const ui = {
     this.render();
   },
   escape() {
-    const back = this.pins.get(this.menuFor)?.more;
+    const back = this.dockOpen === 'tasks' ? this.dockGo : this.pins.get(this.menuFor)?.more;
     this.dockOpen = null;
     this.highlight(null);
     this.closeMenus();
@@ -145,6 +147,13 @@ export const ui = {
     const t = h('div', { className: 'toast glass' }, msg);
     this.toasts.append(t);
     setTimeout(() => t.remove(), Math.max(5000, msg.length * 80));
+  },
+  /** Ekranda zaten görünen bir sonucu yalnızca ekran okuyucuya duyurur. */
+  say(msg) {
+    if (!this.ready) return;
+    const t = h('div', { className: 'sr' }, msg);
+    this.toasts.append(t);
+    setTimeout(() => t.remove(), 5000);
   },
   openPanel() {
     this.init();
@@ -214,7 +223,8 @@ export const ui = {
     if (this.dockOpen === 'panel') {
       this.dockMenu.setAttribute('role', 'dialog');
       this.dockMenu.setAttribute('aria-label', L('Video Yakalayıcı', 'Video Downloader'));
-    } else this.dockMenu.removeAttribute('role');
+    } else for (const a of ['role', 'aria-label']) this.dockMenu.removeAttribute(a);
+    this.dockGo.setAttribute('aria-expanded', String(this.dockOpen === 'tasks'));
     this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';
     this.dockMenu.style.bottom = this.dock.lastChild.hidden ? '0' : '';
     this.paintTag(act, sized);

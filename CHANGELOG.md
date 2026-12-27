@@ -4,6 +4,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- In the settings, **Disable on this site** and **Capture player stream** show their notes in the menu instead of only in a tooltip.
+- Secondary text and field borders have higher contrast, and checkboxes and scrollbars match the dark menu.
+- Screen readers announce finished downloads and download progress, and read the interface in its own language.
+
+### Fixed
+- A message now appears when a finished file is incomplete, has gaps, or was saved in its original format or as separate files. Until now this warning disappeared with the download.
+- Download icons in the video panel no longer look red and small, as if the download had failed, or blink during a recording.
+- The tooltip on a paused live recording says that a click finishes and saves it.
+- Option names in the menu are no longer cut off by the resolution and size.
+- The interface is no longer mirrored on right-to-left pages.
+- On narrow screens, messages no longer cover the download tag in the corner.
+- Pressing Escape in the download list returns the keyboard focus to the tag.
+- Sizes use a decimal comma in the Turkish interface.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

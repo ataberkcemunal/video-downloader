@@ -1125,6 +1125,47 @@ test('surerken-gizlenme', async () => {
   await q.waitForTimeout(700);
   assert(await f.evaluate(() => !__vy.ui.hoverEl && !!__vy.ui.pins.get(v)?.isConnected), 'çerçevede düğme kayboldu');
 });
+// Fare videodan çıkınca düğme 3 saniyelik süreyi beklemeden kaybolur.
+test('cikinca-hemen-gizlenir', async () => {
+  const p = await open('bos.html');
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.src = 'http://127.0.0.1:8801/kayit.html';
+    f.width = '700';
+    f.height = '450';
+    document.body.append(f);
+  });
+  const frame = () => p.frames().find((x) => x.url().includes('127.0.0.1'));
+  await until(frame);
+  const f = frame();
+  await f.waitForFunction(() => window.v?.readyState >= 2);
+  const box = await (await f.$('#v')).boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  const gone = (t, why) =>
+    t
+      .waitForFunction(() => !__vy.ui.hoverEl && !__vy.ui.pins.size, null, { timeout: 1000 })
+      .catch(() => {
+        throw new Error(why);
+      });
+  await p.mouse.move(x, y);
+  await p.waitForTimeout(150);
+  await p.mouse.move(x + 5, y);
+  await f.waitForFunction(() => __vy.ui.pins.get(v)?.isConnected);
+  await p.mouse.move(880, 690); // çerçeveden üst sayfaya
+  await gone(f, 'çerçeveden çıkınca gizlenmedi');
+
+  const q = await open('kayit.html');
+  await q.setViewportSize({ width: 900, height: 700 });
+  await q.waitForFunction(() => v.readyState >= 2);
+  await hoverPin(q, 'v');
+  const r = await (await q.$('#v')).boundingBox();
+  await q.waitForTimeout(200);
+  await q.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await q.mouse.move(880, 690); // aynı 120 ms içinde
+  await gone(q, 'hızlı çıkışta gizlenmedi');
+});
 test('kose-etiketi', async () => {
   const p = await open('coklu.html');
   await p.setViewportSize({ width: 900, height: 620 });

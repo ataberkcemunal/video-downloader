@@ -61,3 +61,40 @@ export function listenFrames(add) {
     });
   });
 }
+
+/** Çerçevede düğme gösterilince üst pencerelere bildirir; fareyi yeniden gören pencere haber verir. */
+export function askLeave() {
+  for (let w = W; w !== w.top;) {
+    w = w.parent;
+    w.postMessage({ [TAG]: 'over' }, '*');
+  }
+}
+
+/**
+ * Fare çerçeveden üst sayfaya geçince Chrome çerçeveye çıkış olayı göndermeyebilir; geçişi yalnızca üst
+ * sayfa görür. Haber yalnızca bildirimde bulunan çerçeveye gider, sayfadaki öbür çerçeveler görmez.
+ */
+export function listenLeave(leave) {
+  const over = new Set();
+  W.addEventListener(
+    'message',
+    (e) => {
+      const m = e.data?.[TAG];
+      if (m !== 'over' && m !== 'out') return;
+      e.stopImmediatePropagation();
+      if (m === 'out') leave();
+      else if (e.source) over.add(e.source);
+    },
+    true,
+  );
+  for (const n of ['pointerover', 'pointermove'])
+    W.addEventListener(
+      n,
+      (e) => {
+        if (!over.size || !e.isTrusted || e.target?.localName === 'iframe') return;
+        for (const w of over) w.postMessage({ [TAG]: 'out' }, '*');
+        over.clear();
+      },
+      { capture: true, passive: true },
+    );
+}

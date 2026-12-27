@@ -2591,6 +2591,43 @@
     });
   }
 
+  /** Çerçevede düğme gösterilince üst pencerelere bildirir; fareyi yeniden gören pencere haber verir. */
+  function askLeave() {
+    for (let w = W; w !== w.top;) {
+      w = w.parent;
+      w.postMessage({ [TAG]: 'over' }, '*');
+    }
+  }
+
+  /**
+   * Fare çerçeveden üst sayfaya geçince Chrome çerçeveye çıkış olayı göndermeyebilir; geçişi yalnızca üst
+   * sayfa görür. Haber yalnızca bildirimde bulunan çerçeveye gider, sayfadaki öbür çerçeveler görmez.
+   */
+  function listenLeave(leave) {
+    const over = new Set();
+    W.addEventListener(
+      'message',
+      (e) => {
+        const m = e.data?.[TAG];
+        if (m !== 'over' && m !== 'out') return;
+        e.stopImmediatePropagation();
+        if (m === 'out') leave();
+        else if (e.source) over.add(e.source);
+      },
+      true,
+    );
+    for (const n of ['pointerover', 'pointermove'])
+      W.addEventListener(
+        n,
+        (e) => {
+          if (!over.size || !e.isTrusted || e.target?.localName === 'iframe') return;
+          for (const w of over) w.postMessage({ [TAG]: 'out' }, '*');
+          over.clear();
+        },
+        { capture: true, passive: true },
+      );
+  }
+
   function parseM3U8(text, base) {
     const attrs = (s) => {
       const o = {};
@@ -4381,14 +4418,12 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         W.addEventListener(
           n,
           (e) => {
-            if (!this.ready || !e.isTrusted) return;
+            if (!e.isTrusted) return;
+            // Fare pencereden veya çerçeveden çıktı: artık hareket olayı gelmez, süre dolmasını bekleme.
+            if (e.type === 'pointerout' && !e.relatedTarget && e.pointerType === 'mouse') this.leave();
+            if (!this.ready) return;
             if (e.target === this.host) {
-              if (e.relatedTarget) return;
-              release(null); // fare pencereden çıktı
-              if (e.type === 'pointerout' && e.pointerType === 'mouse') {
-                this.hoverEl = null;
-                this.track();
-              }
+              if (!e.relatedTarget) release(null);
               return;
             }
             if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
@@ -4406,13 +4441,17 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           true,
         );
     },
+    leave() {
+      clearTimeout(this.ovTimer);
+      clearTimeout(this.lateTimer);
+      this.hoverEl = null;
+      this.track();
+    },
     hover(e) {
       clearTimeout(this.ovTimer);
+      clearTimeout(this.lateTimer);
       if (this.host && e.target === this.host) return; // düğme veya menü üstünde: açık kalsın
-      this.ovTimer = setTimeout(() => {
-        this.hoverEl = null;
-        this.track();
-      }, 3000);
+      this.ovTimer = setTimeout(() => this.leave(), 3000);
       const hit = media().filter((x) => {
         if (x.localName !== 'video') return false;
         const r = x.getBoundingClientRect();
@@ -4430,6 +4469,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       if (v && v !== this.hoverEl) {
         this.init();
         this.resolveNew();
+        askLeave();
       }
       this.hoverEl = v;
       this.track();
@@ -5145,6 +5185,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     setInterval(() => releaseMemory(media()), 15000);
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     ui.keepHover();
+    listenLeave(() => ui.leave());
     checkUpdate();
     document.addEventListener('visibilitychange', () => checkUpdate());
     let moved = 0,
@@ -5167,6 +5208,10 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           moved = t;
           onUi = on;
           ui.hover(e);
+        } else {
+          // Seyreltilen son hareket de işlensin; fare videodan hızla çıkıp durunca düğme kalmasın.
+          clearTimeout(ui.lateTimer);
+          ui.lateTimer = setTimeout(() => ui.hover(e), 120);
         }
       },
       { capture: true, passive: true },

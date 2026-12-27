@@ -6,7 +6,7 @@ import { tasks } from './core/tasks.js';
 import { wrap } from './core/util.js';
 import { view } from './core/view.js';
 import { hookNetwork } from './hooks.js';
-import { listenFrames } from './frames.js';
+import { listenFrames, listenLeave } from './frames.js';
 import { addItem, items } from './items.js';
 import { scheduleScan } from './scan.js';
 import { setDisabled, settings } from './settings.js';
@@ -75,6 +75,7 @@ function start() {
   setInterval(() => releaseMemory(media()), 15000);
   new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   ui.keepHover();
+  listenLeave(() => ui.leave());
   checkUpdate();
   document.addEventListener('visibilitychange', () => checkUpdate());
   let moved = 0,
@@ -97,6 +98,10 @@ function start() {
         moved = t;
         onUi = on;
         ui.hover(e);
+      } else {
+        // Seyreltilen son hareket de işlensin; fare videodan hızla çıkıp durunca düğme kalmasın.
+        clearTimeout(ui.lateTimer);
+        ui.lateTimer = setTimeout(() => ui.hover(e), 120);
       }
     },
     { capture: true, passive: true },

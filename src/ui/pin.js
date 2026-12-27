@@ -3,6 +3,7 @@ import { IS_TOP, L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
+import { askLeave } from '../frames.js';
 import { isLiveVideo, items, resolveItem } from '../items.js';
 import { scanDom } from '../scan.js';
 import { coverBottom, frameZoom, h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
@@ -45,14 +46,12 @@ export const pin = {
       W.addEventListener(
         n,
         (e) => {
-          if (!this.ready || !e.isTrusted) return;
+          if (!e.isTrusted) return;
+          // Fare pencereden veya çerçeveden çıktı: artık hareket olayı gelmez, süre dolmasını bekleme.
+          if (e.type === 'pointerout' && !e.relatedTarget && e.pointerType === 'mouse') this.leave();
+          if (!this.ready) return;
           if (e.target === this.host) {
-            if (e.relatedTarget) return;
-            release(null); // fare pencereden çıktı
-            if (e.type === 'pointerout' && e.pointerType === 'mouse') {
-              this.hoverEl = null;
-              this.track();
-            }
+            if (!e.relatedTarget) release(null);
             return;
           }
           if (e.relatedTarget !== this.host || !this.root.elementFromPoint(e.clientX, e.clientY)?.closest('.pin')) return;
@@ -70,13 +69,17 @@ export const pin = {
         true,
       );
   },
+  leave() {
+    clearTimeout(this.ovTimer);
+    clearTimeout(this.lateTimer);
+    this.hoverEl = null;
+    this.track();
+  },
   hover(e) {
     clearTimeout(this.ovTimer);
+    clearTimeout(this.lateTimer);
     if (this.host && e.target === this.host) return; // düğme veya menü üstünde: açık kalsın
-    this.ovTimer = setTimeout(() => {
-      this.hoverEl = null;
-      this.track();
-    }, 3000);
+    this.ovTimer = setTimeout(() => this.leave(), 3000);
     const hit = media().filter((x) => {
       if (x.localName !== 'video') return false;
       const r = x.getBoundingClientRect();
@@ -94,6 +97,7 @@ export const pin = {
     if (v && v !== this.hoverEl) {
       this.init();
       this.resolveNew();
+      askLeave();
     }
     this.hoverEl = v;
     this.track();

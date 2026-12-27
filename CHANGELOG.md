@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On narrow screens, messages no longer cover the download tag in the corner.
 - Pressing Escape in the download list returns the keyboard focus to the tag.
 - Sizes use a decimal comma in the Turkish interface.
+- The video button disappears right away when the pointer leaves an embedded player or moves off a video quickly, instead of after three seconds.
 
 ## [1.6.0] - 2026-12-27
 

@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-27
+
 ### Changed
 - In the settings, **Disable on this site** and **Capture player stream** show their notes in the menu instead of only in a tooltip.
 - Secondary text and field borders have higher contrast, and checkboxes and scrollbars match the dark menu.
@@ -137,7 +139,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.1
 [1.6.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.0
 [1.5.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.5.0
 [1.4.3]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.3

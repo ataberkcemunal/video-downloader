@@ -772,7 +772,7 @@ test('mini-menu-kalite', async (id) => {
 for (const [id, page, vid, want] of [
   ['tek-dosya', 'akis.html', 'v4', /^Özgün dosya360p · MP4/],
   ['tek-akis', 'akis.html', 'v3', /^Özgün kalite360p$/],
-  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p0:20 · ~[\d,]+ KB$/],
+  ['belirsiz-akis', 'akis.html', 'v2', /^Şu anki kalite180p0:20 · ~[\d.]+ KB$/],
   ['blob', 'blob.html', 'v', /^Özgün dosya360p · /],
   ['kayit', 'kayit.html', 'v', /^Kaydı başlat360p · gerçek zamanlı$/],
 ]) {
@@ -802,7 +802,7 @@ test('yakalanan-boyut-sure', async () => {
   const first = await menuRows(p);
   await shot(p, 'yakalanan');
   assert(
-    /^Canlı yayını kaydet360p$/.test(first.rows[0].t) && /^Yakalanan kısmı indir360p0:\d\d · [\d,]+ KB$/.test(first.rows[1].t),
+    /^Canlı yayını kaydet360p$/.test(first.rows[0].t) && /^Yakalanan kısmı indir360p0:\d\d · [\d.]+ KB$/.test(first.rows[1].t),
     first.rows.map((x) => x.t).join('|'),
   );
   assert(first.w <= 215, `menü genişliği ${first.w}`);
@@ -1199,7 +1199,7 @@ test('kose-etiketi', async () => {
   });
   await shot(p, 'etiket-kayit');
   assert(
-    JSON.stringify(seen.map((x) => x[0])) === JSON.stringify(['Duraklatıldı', '%45', '5,0 MB', '12:34 · 480 MB']),
+    JSON.stringify(seen.map((x) => x[0])) === JSON.stringify(['Duraklatıldı', '%45', '5.0 MB', '12:34 · 480 MB']),
     JSON.stringify(seen),
   );
   assert(/rec on/.test(seen[3][1]) && seen.every((x) => Math.abs(x[2] - 14) < 1 && x[3] < 180), JSON.stringify(seen));

@@ -309,7 +309,7 @@
       n /= 1024;
       i++;
     }
-    return `${n.toFixed(i && n < 100 ? 1 : 0).replace('.', L(',', '.'))} ${u[i]}`;
+    return `${n.toFixed(i && n < 100 ? 1 : 0)} ${u[i]}`;
   };
   const fmtTime = (s) => {
     if (!isFinite(s) || s < 0) return '';

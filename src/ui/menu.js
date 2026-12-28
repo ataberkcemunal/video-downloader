@@ -149,7 +149,7 @@ export const menu = {
           if (picked && canEmbed(it))
             out.push(
               this.check(
-                'embedSubs',
+                'subsInside',
                 L('Videoya göm', 'Put inside the video'),
                 L(
                   'Ayrı dosya yerine tek MP4 iner; altyazı oynatıcıdan açılıp kapatılır',

@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-28
+
+### Changed
+- **Put inside the video** is now on by default. If you turned it off in 1.9.0, turn it off once more.
+
 ## [1.9.0] - 2026-12-28
 
 ### Added
@@ -175,7 +180,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.1
 [1.9.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.0
 [1.8.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.8.0
 [1.7.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.1

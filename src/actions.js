@@ -227,7 +227,7 @@ export async function withSubs(it, v, run, opt = it?.opt) {
   const list = all(),
     want = pickSubs(list, v);
   if (!want.length) return run(settings.askWhere);
-  if (settings.embedSubs && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
+  if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
   const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
   if (dest === null) return undefined;
   const main = run(dest);

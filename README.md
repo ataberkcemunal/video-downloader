@@ -5,7 +5,7 @@
 
 A Tampermonkey userscript that finds the videos on a page and downloads them with one click. It fetches segments in parallel and merges separate audio and video into a single MP4, entirely in the browser. No external libraries, no ffmpeg, no server.
 
-![Quality menu on a video](docs/menu.jpg)
+![Download menu on a video, with audio, subtitle and quality choices](docs/menu.jpg)
 
 ## Install
 

@@ -1950,7 +1950,7 @@ async function grabMany(p, id, n, act) {
   return res;
 }
 test('altyazi-videoyla', async (id) => {
-  const p = await open('alt-hls.html');
+  const p = await open('alt-hls.html', 'tr-TR', { settings: { subsInside: false } });
   await openMenu(p);
   await choose(p, 'Altyazı', 'Türkçe');
   const got = await grabMany(p, id, 2, (q) => clickRow(q, /^360p/));
@@ -1969,7 +1969,7 @@ for (const [id, page, lang, want] of [
   ['dil-yok', 'alt-hls.html', 'fr', 'Film [360p].mp4'],
 ]) {
   test(`altyazi-tek-tik-${id}`, async (key) => {
-    const p = await open(page, 'tr-TR', { settings: { subLang: lang } });
+    const p = await open(page, 'tr-TR', { settings: { subLang: lang, subsInside: false } });
     await p.setViewportSize({ width: 900, height: 700 });
     await p.waitForFunction(() => v1.readyState >= 2);
     const b = await hoverPin(p, 'v1');
@@ -2005,7 +2005,7 @@ for (const [id, page, pick, langs] of [
   ['dash', 'alt-dash.html', 'Türkçe', 'tur'],
 ]) {
   test(`altyazi-gomulu-${id}`, async (key) => {
-    const p = await open(page, 'tr-TR', { settings: { embedSubs: true } });
+    const p = await open(page, 'tr-TR', { settings: { embedSubs: false } });
     await openMenu(p);
     assert(!(await menuRows(p)).rows.some((x) => /Videoya göm/.test(x.t)), 'altyazı seçilmeden göm satırı var');
     await choose(p, 'Altyazı', pick);
@@ -2037,7 +2037,7 @@ for (const [id, page, pick, langs] of [
   });
 }
 test('altyazi-gomulemezse-video-iner', async (id) => {
-  const p = await open('alt-kayip.html', 'tr-TR', { settings: { embedSubs: true, subLang: 'tr' } });
+  const p = await open('alt-kayip.html', 'tr-TR', { settings: { subLang: 'tr' } });
   await openMenu(p);
   const got = await grabMany(p, id, 1, async (q) => {
     await clickRow(q, /^360p/);
@@ -2051,7 +2051,6 @@ test('altyazi-gomulemezse-video-iner', async (id) => {
 test('kesinti-kendiliginden-surer', async (id) => {
   const p = await open('ts.html');
   await waitItem(p, 'hls');
-  let states;
   const { f } = await grab(p, id, async (q) => {
     const until = Date.now() + 12000;
     await q.route(/\.ts(\?|$)/, (x) => (Date.now() < until ? x.fulfill({ status: 503, body: '' }) : x.continue()));
@@ -2060,8 +2059,8 @@ test('kesinti-kendiliginden-surer', async (id) => {
       setInterval(() => __vy.tasks[0] && window.__seen.add(`${__vy.tasks[0].status}:${/yeniden deneniyor/.test(__vy.tasks[0].note)}`), 50);
     });
     await dl('hls')(q);
-    states = await q.evaluate(() => [...window.__seen].join());
   });
+  const states = await p.evaluate(() => [...window.__seen].join());
   assert(/run:true/.test(states) && !/pause|err/.test(states), states);
   const r = verify(f);
   assert(!r.bad.length, r.bad.join('; '));
@@ -2079,7 +2078,7 @@ test('altyazi-hatasi-videoyu-durdurmaz', async (id) => {
 });
 // "Kayıt yerini sor" açıkken klasör bir kez sorulur; var olan dosyanın üstüne yazılmaz.
 test('altyazi-klasore', async () => {
-  const p = await open('alt-hls.html', 'tr-TR', { settings: { askWhere: true, subLang: 'tr' } });
+  const p = await open('alt-hls.html', 'tr-TR', { settings: { askWhere: true, subLang: 'tr', subsInside: false } });
   await p.evaluate(async () => {
     const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('x', { create: true });
     await d.getFileHandle('Film [360p].tr.srt', { create: true });

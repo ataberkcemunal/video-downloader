@@ -6,7 +6,7 @@ export const DEFAULTS = {
   notify: true,
   audioLang: '',
   subLang: '',
-  embedSubs: false,
+  subsInside: true,
   disabled: [],
 };
 export const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };

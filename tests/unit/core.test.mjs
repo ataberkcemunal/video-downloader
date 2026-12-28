@@ -77,7 +77,7 @@ test('settings survive corrupt storage and writes from another tab', () => {
     askWhere: true,
     audioLang: '',
     subLang: '',
-    embedSubs: false,
+    subsInside: true,
     mse: true,
     mseLimitMB: 1024,
     notify: true,

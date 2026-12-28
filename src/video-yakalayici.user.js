@@ -2,7 +2,7 @@
 // @name         Video Yakalayıcı
 // @name:en      Video Downloader
 // @namespace    video-yakalayici
-// @version      1.9.0
+// @version      1.9.1
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -634,7 +634,7 @@
     notify: true,
     audioLang: '',
     subLang: '',
-    embedSubs: false,
+    subsInside: true,
     disabled: [],
   };
   const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
@@ -4900,7 +4900,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const list = all(),
       want = pickSubs(list, v);
     if (!want.length) return run(settings.askWhere);
-    if (settings.embedSubs && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
+    if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
     const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
     if (dest === null) return undefined;
     const main = run(dest);
@@ -5113,7 +5113,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
             if (picked && canEmbed(it))
               out.push(
                 this.check(
-                  'embedSubs',
+                  'subsInside',
                   L('Videoya göm', 'Put inside the video'),
                   L(
                     'Ayrı dosya yerine tek MP4 iner; altyazı oynatıcıdan açılıp kapatılır',

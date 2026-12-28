@@ -21,10 +21,10 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 - **Download:** hover over a video and click the download icon. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
-- **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles are saved next to the video as `.srt` files with the same name; **Subtitles only** saves them without the video.
-- **Put inside the video:** appears when a subtitle is chosen on an HLS or DASH video. You get one MP4 with subtitles you can turn on or off in players such as VLC or mpv. Some TVs and browsers don’t show them; leave it off for those.
+- **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles go inside the video when possible, otherwise next to it as `.srt` files with the same name; **Subtitles only** saves them without the video.
+- **Put inside the video:** on by default; appears when a subtitle is chosen on an HLS or DASH video. You get one MP4 with subtitles you can turn on or off in players such as VLC or mpv. Some TVs and browsers don’t show them; turn it off for those.
 - **Connection problems:** short outages and busy servers are retried automatically for up to 10 minutes, and a rate-limited download slows itself down. After that the download pauses, and **Resume** continues where it stopped.
-- **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB. With subtitles, it asks for a folder instead of a file.
+- **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB. When subtitles are saved as separate files, it asks for a folder instead of a file.
 - **More options:** **More** copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
 - **See every video:** choose **Open video panel** from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
 

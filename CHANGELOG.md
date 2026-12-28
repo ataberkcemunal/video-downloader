@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-28
+
 ### Fixed
 - Subtitles without a name are no longer all listed as “Subtitle”. Their language is recognized from the text, and files that still look alike show their file name.
 
@@ -150,7 +152,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.1
 [1.7.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.0
 [1.6.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.1
 [1.6.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.0

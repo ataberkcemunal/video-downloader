@@ -576,6 +576,40 @@
     }
     throw err;
   }
+  /** Bu kadar süre hiç veri gelmeyen istek takılmış sayılır (ms). */
+  const STALL = { ms: 30000 };
+  /** Açık kalıp veri getirmeyen isteği keser; ağ hatası gibi yeniden denenebilir. */
+  async function unstuck(url, o = {}, ms = STALL.ms) {
+    const ac = new AbortController(),
+      stop = () => ac.abort();
+    let stuck = false,
+      timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stuck = true;
+        stop();
+      }, ms);
+    };
+    if (o.signal?.aborted) throw new AbortedError();
+    o.signal?.addEventListener('abort', stop);
+    arm();
+    try {
+      return await request(url, {
+        ...o,
+        signal: ac.signal,
+        onBytes: (n) => {
+          arm();
+          o.onBytes?.(n);
+        },
+      });
+    } catch (e) {
+      throw stuck && !o.signal?.aborted ? new HttpError(0) : e;
+    } finally {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', stop);
+    }
+  }
   /** Kısa süreli ağ hatasında işi birkaç kez yineler. */
   async function retrying(run, signal, waits = [700, 2500]) {
     for (const ms of waits) {
@@ -589,7 +623,7 @@
     }
     return run();
   }
-  const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => request(url, o), o.signal, o.waits)).data);
+  const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => unstuck(url, o), o.signal, o.waits)).data);
 
   /** Geçici hatada yineler: "parçalı iniyor mu?" sorusu cevapsız kalırsa kopan indirme sürdürülemez. */
   const firmProbe = (url, referer, signal) =>
@@ -709,6 +743,13 @@
     /** Görevi kullanıcı değil, ağ hatası duraklattı */
     byError = false;
     waitNote = '';
+    /** @type {(() => Promise<Map<string, string> | null>) | null} Süresi dolan adreslerin yenilerini siteden alır */
+    renew = null;
+    /** Özgün adres → yenilenmiş adres */
+    moved = new Map();
+    /** @type {Promise<any> | null} */
+    renewing = null;
+    renewedAt = 0;
     stopR = () => {};
     /** @param {string} title @param {boolean} listed Arayüzde satırı olsun mu? */
     constructor(title, listed = true) {
@@ -782,6 +823,24 @@
       this.slowedAt = now;
       this.slots = Math.max(1, Math.floor(Math.min(this.slots, settings.threads) / 2));
     }
+    /** Reddedilen adresin yenisini arar; `used` artık geçerli değilse true. Aynı anda düşen parçalar tek yenilemeyi bekler. */
+    async refresh(url, used) {
+      const changed = () => (this.moved.get(url) || url) !== used;
+      if (changed()) return true;
+      if (!this.renew) return false;
+      if (!this.renewing) {
+        if (Date.now() - this.renewedAt < 5000) return false;
+        this.renewing = this.renew()
+          .then((m) => m?.forEach((to, from) => this.moved.set(from, to)))
+          .catch(() => {})
+          .finally(() => {
+            this.renewing = null;
+            this.renewedAt = Date.now();
+          });
+      }
+      await Promise.race([this.renewing, this.stopP]);
+      return changed();
+    }
     /**
      * Yeniden denemeli istek. Geçici hatada dakikalarca kendiliğinden dener; düzelmezse
      * görevi duraklatır, "Devam" ile kaldığı yerden sürer.
@@ -795,15 +854,17 @@
           await this.gate();
         }
         let got = 0;
+        const used = this.moved.get(url) || url;
         try {
-          const r = await request(url, {
+          const opts = {
             ...o,
             signal: this.signal,
             onBytes: (n) => {
               got += n;
               this.addBytes(n);
             },
-          });
+          };
+          const r = await unstuck(used, opts, STALL.ms * 2 ** Math.min(i, 2)); // yavaş sunucuya her denemede daha çok süre
           if (o.range && r.status === 206 && o.exact && r.data.length !== o.range[1] - o.range[0] + 1) throw new HttpError(0);
           if (o.range && r.status === 200) {
             if (r.data.length <= o.range[1]) throw new HttpError(0);
@@ -816,8 +877,10 @@
           this.bytes -= got;
           if (!(e instanceof HttpError)) throw e;
           const denied = e.status === 403 || e.status === 401;
-          if (denied) delete route[originOf(url)];
+          if (denied) delete route[originOf(used)];
           if (o.optional && (e.status === 404 || e.status === 410)) return null;
+          if (this.stopped || this.signal.aborted) throw new AbortedError();
+          if (i && (denied || e.status === 404 || e.status === 410) && (await this.refresh(url, used))) continue;
           if (this.stopped || this.signal.aborted) throw new AbortedError();
           if (e.status === 429 || e.status === 503) this.slowDown(e.wait);
           const now = Date.now();
@@ -2771,6 +2834,11 @@
     const same = [lang, languageIn(lang, 'en'), languageIn(lang, lang)].some((y) => y && y.toLowerCase() === name.toLowerCase());
     return (name && !(n && same) ? name : n) || x.lang || fallback;
   };
+  /** Ses izinin görünen adı; sitelerin sık kullandığı "Original Audio" arayüzün dilinde yazılır. */
+  const audioLabel = (a, fallback) =>
+    /^(the )?original([ -]?(audio|sound|language|version|track))?$/i.test((a.name || '').trim())
+      ? [L('Özgün ses', 'Original audio'), langName(a.lang)].filter(Boolean).join(' · ')
+      : trackLabel(a, fallback);
   /** İzin sonraki videolarda aranacak dili; bilinmiyorsa adı ("Original Audio"). */
   const trackKey = (x) => (langName(x.lang) ? x.lang : langFromWords([(x.name || '').trim()]) || (x.name || '').trim());
   /** Hatırlanan dile uyan izin sırası: önce birebir (pt-BR), sonra aynı dil (pt). Yoksa -1. */
@@ -3357,6 +3425,43 @@
     const list = [await hlsSource('v', o.url, sep ? V : AV, it.referer)];
     if (sep) list.push(await hlsSource('a', sep, A, it.referer));
     return list;
+  }
+
+  /** Yayın listesini yeniden okuyup aynı kalite ve sesin kaynaklarını verir; adreslerin süresi dolunca kullanılır. */
+  async function* renewSources(it) {
+    const path = (u) => u.split(/[?#]/)[0],
+      was = { ...it, aud: pickAudio(it) },
+      o = it.opts[it.opt];
+    // Oynatıcı listeyi yeni adresle yeniden yüklemiş olabilir.
+    const later = [...items.values()].filter((x) => x.type === it.type && x.key !== it.key && path(x.url) === path(it.url)).reverse();
+    for (const { url } of [it, ...later]) {
+      if (!isHttp(url)) continue;
+      const next = { ...was, url, text: '', state: 'new', master: null, mpd: null, opts: null, drm: false };
+      await resolveItem(next);
+      const n = next.opts?.[it.opt];
+      if (next.state !== 'ok' || next.drm || next.opts.length !== it.opts.length || n.h !== o.h || n.bw !== o.bw) continue;
+      if (audiosFor(next).length !== audiosFor(it).length) continue;
+      yield await buildSources(next).catch(() => []);
+    }
+    // Ana liste artık açılmıyorsa kalitenin kendi listesi yeterli olabilir.
+    if (!it.mpd) yield await buildSources(was).catch(() => []);
+  }
+  /** Eski parça adresi → yenisi. Listeler parça parça aynı değilse null: başka görüntü karışmasın. */
+  function matchUrls(old, fresh) {
+    const map = new Map();
+    for (const a of old) {
+      const b = fresh.find((s) => s.key === a.key);
+      if (b?.segs.length !== a.segs.length) return null;
+      for (const [i, x] of a.segs.entries()) {
+        const y = b.segs[i];
+        if (Math.abs((x.dur || 0) - (y.dur || 0)) > 0.01 || String(x.range) !== String(y.range) || !x.map !== !y.map || !x.key !== !y.key)
+          return null;
+        map.set(x.url, y.url);
+        if (x.map) map.set(x.map.url, y.map.url);
+        if (x.key) map.set(x.key.url, y.key.url);
+      }
+    }
+    return map;
   }
 
   // ── Hangi kayıt hangi videoya ait? ──
@@ -4735,6 +4840,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     }
     task.ac.abort(); // geride kalan istekler boşuna sürmesin
     task.keys = null;
+    task.renew = null;
     if (task.status !== 'err') task.retry = null; // işlev video öğesini bellekte tutar
     task.endedAt = Date.now();
     view.changed();
@@ -4853,7 +4959,19 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const listed = items.get(it.key);
     if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
-    const run = async (t, s, embed) => downloadStreams(t, await buildSources(it), s, t.title, it.referer, embed);
+    const run = async (t, s, embed) => {
+      const sources = await buildSources(it),
+        old = sources.map(({ key, segs }) => ({ key, segs }));
+      if (!sources.some((x) => x.live))
+        t.renew = async () => {
+          for await (const fresh of renewSources(it)) {
+            const m = matchUrls(old, fresh);
+            if (m && [...m].some(([from, to]) => to !== (t.moved.get(from) || from))) return m;
+          }
+          return null;
+        };
+      return downloadStreams(t, sources, s, t.title, it.referer, embed);
+    };
     return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
   }
   /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
@@ -5084,7 +5202,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           const out = [];
           // Seçimler, onları kullanan indirme satırlarının üstünde durur.
           if (!it?.drm && !cap?.drm) {
-            const name = (a) => join(trackLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
+            const name = (a) => join(audioLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
             if (auds.length > 1)
               out.push(
                 this.choice(
@@ -5671,7 +5789,9 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         : t.status === 'run'
           ? t.live
             ? 'live'
-            : 'run'
+            : t.waitNote
+              ? 'hold'
+              : 'run'
           : t.status === 'pause' && t.live
             ? 'held'
             : t.status;
@@ -5682,6 +5802,14 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           rec: ['idle rec', 'rec', L('Canlı yayını kaydet', 'Record live stream')],
           wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
           run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
+          hold: [
+            'busy spin',
+            'down',
+            L(
+              'Bağlantı bekleniyor, kendiliğinden sürecek — ayrıntı için tıkla',
+              'Waiting for the connection. It will continue by itself. Click for details',
+            ),
+          ],
           live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
           pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')],
           held: ['bad', 'bad', L('Duraklatıldı — bitirip kaydetmek için tıkla', 'Paused. Click to finish and save')],
@@ -5692,7 +5820,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         b.go.title = tip;
         b.go.setAttribute('aria-label', tip);
         b.go.replaceChildren(icon(ic), ...(cls.startsWith('busy') ? [ring()] : []));
-        if (st === 'wait' || st === 'live') setRing(b.go, 0.25);
+        if (st === 'wait' || st === 'live' || st === 'hold') setRing(b.go, 0.25);
       }
       if (st === 'run') setRing(b.go, t.total ? t.done / t.total : 0);
     },

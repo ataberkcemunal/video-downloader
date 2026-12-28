@@ -1,5 +1,5 @@
 import { L, W } from './env.js';
-import { request, route } from './net.js';
+import { STALL, route, unstuck } from './net.js';
 import { AbortedError, HttpError, originOf, sleep } from './util.js';
 import { view } from './view.js';
 import { settings } from '../settings.js';
@@ -50,6 +50,13 @@ export class Task {
   /** Görevi kullanıcı değil, ağ hatası duraklattı */
   byError = false;
   waitNote = '';
+  /** @type {(() => Promise<Map<string, string> | null>) | null} Süresi dolan adreslerin yenilerini siteden alır */
+  renew = null;
+  /** Özgün adres → yenilenmiş adres */
+  moved = new Map();
+  /** @type {Promise<any> | null} */
+  renewing = null;
+  renewedAt = 0;
   stopR = () => {};
   /** @param {string} title @param {boolean} listed Arayüzde satırı olsun mu? */
   constructor(title, listed = true) {
@@ -123,6 +130,24 @@ export class Task {
     this.slowedAt = now;
     this.slots = Math.max(1, Math.floor(Math.min(this.slots, settings.threads) / 2));
   }
+  /** Reddedilen adresin yenisini arar; `used` artık geçerli değilse true. Aynı anda düşen parçalar tek yenilemeyi bekler. */
+  async refresh(url, used) {
+    const changed = () => (this.moved.get(url) || url) !== used;
+    if (changed()) return true;
+    if (!this.renew) return false;
+    if (!this.renewing) {
+      if (Date.now() - this.renewedAt < 5000) return false;
+      this.renewing = this.renew()
+        .then((m) => m?.forEach((to, from) => this.moved.set(from, to)))
+        .catch(() => {})
+        .finally(() => {
+          this.renewing = null;
+          this.renewedAt = Date.now();
+        });
+    }
+    await Promise.race([this.renewing, this.stopP]);
+    return changed();
+  }
   /**
    * Yeniden denemeli istek. Geçici hatada dakikalarca kendiliğinden dener; düzelmezse
    * görevi duraklatır, "Devam" ile kaldığı yerden sürer.
@@ -136,15 +161,17 @@ export class Task {
         await this.gate();
       }
       let got = 0;
+      const used = this.moved.get(url) || url;
       try {
-        const r = await request(url, {
+        const opts = {
           ...o,
           signal: this.signal,
           onBytes: (n) => {
             got += n;
             this.addBytes(n);
           },
-        });
+        };
+        const r = await unstuck(used, opts, STALL.ms * 2 ** Math.min(i, 2)); // yavaş sunucuya her denemede daha çok süre
         if (o.range && r.status === 206 && o.exact && r.data.length !== o.range[1] - o.range[0] + 1) throw new HttpError(0);
         if (o.range && r.status === 200) {
           if (r.data.length <= o.range[1]) throw new HttpError(0);
@@ -157,8 +184,10 @@ export class Task {
         this.bytes -= got;
         if (!(e instanceof HttpError)) throw e;
         const denied = e.status === 403 || e.status === 401;
-        if (denied) delete route[originOf(url)];
+        if (denied) delete route[originOf(used)];
         if (o.optional && (e.status === 404 || e.status === 410)) return null;
+        if (this.stopped || this.signal.aborted) throw new AbortedError();
+        if (i && (denied || e.status === 404 || e.status === 410) && (await this.refresh(url, used))) continue;
         if (this.stopped || this.signal.aborted) throw new AbortedError();
         if (e.status === 429 || e.status === 503) this.slowDown(e.wait);
         const now = Date.now();

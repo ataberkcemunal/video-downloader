@@ -1,7 +1,7 @@
 import { canEmbed, download, downloadSubs, grabAll, recordCapture, withSubs } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
-import { trackLabel } from '../core/lang.js';
+import { audioLabel } from '../core/lang.js';
 import { DrmError, fmtSize, fmtTime } from '../core/util.js';
 import { audiosFor, chooseAudio, fits, itemOf, items, pickAudio } from '../items.js';
 import { recordItems } from '../scan.js';
@@ -120,7 +120,7 @@ export const menu = {
         const out = [];
         // Seçimler, onları kullanan indirme satırlarının üstünde durur.
         if (!it?.drm && !cap?.drm) {
-          const name = (a) => join(trackLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
+          const name = (a) => join(audioLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
           if (auds.length > 1)
             out.push(
               this.choice(

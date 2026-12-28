@@ -28,6 +28,11 @@ export const trackLabel = (x, fallback) => {
   const same = [lang, languageIn(lang, 'en'), languageIn(lang, lang)].some((y) => y && y.toLowerCase() === name.toLowerCase());
   return (name && !(n && same) ? name : n) || x.lang || fallback;
 };
+/** Ses izinin görünen adı; sitelerin sık kullandığı "Original Audio" arayüzün dilinde yazılır. */
+export const audioLabel = (a, fallback) =>
+  /^(the )?original([ -]?(audio|sound|language|version|track))?$/i.test((a.name || '').trim())
+    ? [L('Özgün ses', 'Original audio'), langName(a.lang)].filter(Boolean).join(' · ')
+    : trackLabel(a, fallback);
 /** İzin sonraki videolarda aranacak dili; bilinmiyorsa adı ("Original Audio"). */
 export const trackKey = (x) => (langName(x.lang) ? x.lang : langFromWords([(x.name || '').trim()]) || (x.name || '').trim());
 /** Hatırlanan dile uyan izin sırası: önce birebir (pt-BR), sonra aynı dil (pt). Yoksa -1. */

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - **Put inside the video** is now on by default. If you turned it off in 1.9.0, turn it off once more.
+- “Original Audio” is shown in your language, with the audio’s language when the site gives it.
+- The download icon shows when a download is waiting for the connection.
+
+### Fixed
+- When a site’s video addresses expire during an HLS or DASH download, they are read again and the download continues.
+- A connection that stays open without sending data is cut after 30 seconds and tried again.
 
 ## [1.9.0] - 2026-12-28
 

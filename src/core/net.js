@@ -177,6 +177,40 @@ export async function request(url, o = {}) {
   }
   throw err;
 }
+/** Bu kadar süre hiç veri gelmeyen istek takılmış sayılır (ms). */
+export const STALL = { ms: 30000 };
+/** Açık kalıp veri getirmeyen isteği keser; ağ hatası gibi yeniden denenebilir. */
+export async function unstuck(url, o = {}, ms = STALL.ms) {
+  const ac = new AbortController(),
+    stop = () => ac.abort();
+  let stuck = false,
+    timer;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stuck = true;
+      stop();
+    }, ms);
+  };
+  if (o.signal?.aborted) throw new AbortedError();
+  o.signal?.addEventListener('abort', stop);
+  arm();
+  try {
+    return await request(url, {
+      ...o,
+      signal: ac.signal,
+      onBytes: (n) => {
+        arm();
+        o.onBytes?.(n);
+      },
+    });
+  } catch (e) {
+    throw stuck && !o.signal?.aborted ? new HttpError(0) : e;
+  } finally {
+    clearTimeout(timer);
+    o.signal?.removeEventListener('abort', stop);
+  }
+}
 /** Kısa süreli ağ hatasında işi birkaç kez yineler. */
 export async function retrying(run, signal, waits = [700, 2500]) {
   for (const ms of waits) {
@@ -190,7 +224,7 @@ export async function retrying(run, signal, waits = [700, 2500]) {
   }
   return run();
 }
-export const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => request(url, o), o.signal, o.waits)).data);
+export const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => unstuck(url, o), o.signal, o.waits)).data);
 
 /** Geçici hatada yineler: "parçalı iniyor mu?" sorusu cevapsız kalırsa kopan indirme sürdürülemez. */
 export const firmProbe = (url, referer, signal) =>

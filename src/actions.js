@@ -6,33 +6,43 @@ import { Task } from './core/tasks.js';
 import { AbortedError, DrmError, extOf, safeName, sleep } from './core/util.js';
 import { view } from './core/view.js';
 import { downloadDirect, downloadLive, downloadStreams } from './download.js';
-import { VIDEO_EXT, buildSources, isLive, itemOf, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
-import { recordItems, scanDom } from './scan.js';
+import { VIDEO_EXT, buildSources, isLive, itemOf, items, pageVideos, resolveItem, srcItem, streamItem, videoOf } from './items.js';
+import { recordItems, scanDom, scanScripts } from './scan.js';
 import { settings } from './settings.js';
-import { downloadSub, subLabel } from './subtitles.js';
+import { downloadSub, identify, pickSubs, subLabel, subsFor, unread } from './subtitles.js';
 
 const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
 const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
-/** Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir. */
-async function launch(name, toDisk, run, el) {
+const noPicker = () =>
+  view.toast(
+    L(
+      'Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.',
+      'You can’t choose a location in this frame. The file will go to your Downloads folder.',
+    ),
+  );
+/**
+ * Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir.
+ * @param {string} name
+ * @param {any} toDisk false: İndirilenler, true: yeri sor, klasör tutamacı: o klasör
+ * @param {(t: Task, s: any) => Promise<any>} run
+ * @param {any} el
+ * @param {boolean} side Videoya eşlik eden dosya
+ */
+async function launch(name, toDisk, run, el, side = false) {
   /** @type {BlobSink | FileSink} */
   let sink = new BlobSink();
   if (toDisk) {
     try {
-      sink = await FileSink.pick(name);
+      sink = toDisk === true ? await FileSink.pick(name) : await FileSink.into(toDisk, name);
     } catch (e) {
       if (e.name === 'AbortError') return;
-      view.toast(
-        L(
-          'Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.',
-          'You can’t choose a location in this frame. The file will go to your Downloads folder.',
-        ),
-      );
+      noPicker();
     }
   }
   const task = new Task(name);
   task.el = el ? new WeakRef(el) : null;
-  task.retry = () => launch(name, toDisk, run, el);
+  task.side = side;
+  task.retry = () => launch(name, toDisk, run, el, side);
   view.changed();
   try {
     await run(task, sink);
@@ -119,14 +129,53 @@ export async function download(it, toDisk, el = videoOf(it)) {
   const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
   return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
 }
-/** Altyazıyı videoyla aynı adla kaydeder: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
-export function downloadSubtitle(sub, it, el, all = [sub]) {
-  const h = it?.opts?.[it.lastOpt ?? it.opt]?.h,
+/** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
+function subName(sub, it, all, opt) {
+  const h = it?.opts?.[opt]?.h,
     lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
   const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
   const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
-  const name = `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
-  return launch(name, settings.askWhere, (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it), el);
+  return `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+}
+/** Birden çok dosya tek klasöre yazılır. Vazgeçilirse null, klasör seçilemiyorsa false. */
+async function pickFolder() {
+  try {
+    return await W.showDirectoryPicker({ id: 'video', mode: 'readwrite', startIn: 'videos' });
+  } catch (e) {
+    if (e.name === 'AbortError') return null;
+    noPicker();
+    return false;
+  }
+}
+/** Altyazıları tek başına indirir; ad, inen son kaliteye göre verilir. */
+export async function downloadSubs(list, it, el, all = list, dest = undefined, opt = it?.lastOpt ?? it?.opt, side = false) {
+  if (dest === undefined) dest = settings.askWhere && list.length > 1 ? await pickFolder() : settings.askWhere;
+  if (dest === null) return undefined;
+  const failed = [];
+  let last;
+  for (const sub of list) {
+    const run = (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it);
+    last = await launch(subName(sub, it, all, opt), dest, run, side ? null : el, side || list.length > 1);
+    if (last?.status === 'err') failed.push(`${subLabel(sub)} (${last.note})`);
+    if (last?.status === 'cancel') break;
+  }
+  const names = failed.join(', ');
+  if (names && (side || list.length > 1)) view.toast(L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`));
+  return failed.length ? undefined : last;
+}
+/** Videoyu, menüde seçili altyazıyla birlikte indirir. Altyazının hatası videoyu durdurmaz. */
+export async function withSubs(it, v, run, opt = it?.opt) {
+  const all = () => subsFor(it, v, pageVideos().length < 2).sure;
+  if (!settings.subLang && !pickSubs(all(), v).length) return run(settings.askWhere);
+  if (all().some(unread)) await Promise.race([identify(all(), it?.referer), sleep(2500)]);
+  const list = all(),
+    want = pickSubs(list, v);
+  if (!want.length) return run(settings.askWhere);
+  const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
+  if (dest === null) return undefined;
+  const main = run(dest);
+  downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Yakalayıcı]', e));
+  return main;
 }
 /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
 export function recordCapture(cap, el = cap.video()) {
@@ -138,11 +187,11 @@ export function recordCapture(cap, el = cap.video()) {
     el,
   );
 }
-export function grabAll(cap, el = cap.video()) {
+export function grabAll(cap, el = cap.video(), toDisk = settings.askWhere) {
   const audio = !cap.mimes.some((m) => /^video/.test(m));
   return launch(
     `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
-    settings.askWhere,
+    toDisk,
     async (t, s) => {
       await walkCapture(t, cap);
       await downloadCapture(t, cap, s, t.title);
@@ -154,7 +203,7 @@ export function grabAll(cap, el = cap.video()) {
 /** DRM korumalı olduğu anlaşılan video; üstünde düğme gösterilmez. */
 export const isDrm = (v) => encrypted.has(v) || mseList.some((c) => c.drm && c.video() === v) || !!itemOf(v)?.drm;
 
-/** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede indirir. */
+/** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede, menüde seçili ses ve altyazıyla indirir. */
 export async function quickDownload(v) {
   scanDom();
   let it = srcItem(v);
@@ -172,8 +221,12 @@ export async function quickDownload(v) {
   }
   const cap = mseList.find((c) => c.bytes && c.video() === v);
   if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
-  if (it) return download(it, settings.askWhere, v);
-  if (cap) return isFinite(v.duration) ? grabAll(cap, v) : recordCapture(cap, v);
+  if (settings.subLang) {
+    scanScripts();
+    if (it?.opts === undefined && /^(hls|dash)$/.test(it?.type)) await resolveItem(it);
+  }
+  if (it) return withSubs(it, v, (dest) => download(it, dest, v));
+  if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest) => grabAll(cap, v, dest)) : recordCapture(cap, v);
   const rec = recordItems.get(v);
   if (rec) {
     view.toast(

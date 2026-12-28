@@ -75,6 +75,8 @@ test('settings survive corrupt storage and writes from another tab', () => {
   assert.deepEqual(GM_getValue('settings'), {
     threads: 16,
     askWhere: true,
+    audioLang: '',
+    subLang: '',
     mse: true,
     mseLimitMB: 1024,
     notify: true,

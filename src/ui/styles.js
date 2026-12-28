@@ -62,6 +62,7 @@ button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i sma
 .i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
 label.i{cursor:pointer;align-items:center}
+.sel select{flex:0 0 66%;width:66%;min-width:0;text-overflow:ellipsis;cursor:pointer}.sel{padding-top:4px;padding-bottom:4px}label.sel:hover{background:none}
 .n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}
 hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}

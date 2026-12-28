@@ -4,6 +4,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
+### Added
+- Subtitles can be downloaded together with the video. Choose a language, or **All**, in the menu; the download icon uses the same choice.
+- The chosen audio and subtitle languages are remembered for the next videos. If a video doesn’t have the chosen subtitle language, no subtitle is downloaded.
+- **Subtitles only** saves the chosen subtitles without the video.
+
+### Changed
+- Audio and subtitles are chosen at the top of the menu, above the qualities that start the download.
+- Until you choose an audio language, the one playing in the player is downloaded instead of the site’s default.
+- With **Ask where to save** on, a video with subtitles asks for one folder. Files already in it are not overwritten.
+- Audio languages are shown by name in your language.
+
 ## [1.7.1] - 2026-12-28
 
 ### Fixed
@@ -152,7 +165,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.8.0
 [1.7.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.1
 [1.7.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.0
 [1.6.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.1

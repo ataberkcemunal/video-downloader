@@ -21,8 +21,8 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 - **Download:** hover over a video and click the download icon. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
-- **Subtitles:** if the video has any, the same menu shows **Subtitles**. Pick a language to save it as an `.srt` file named after the video.
-- **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB.
+- **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles are saved next to the video as `.srt` files with the same name; **Subtitles only** saves them without the video.
+- **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB. With subtitles, it asks for a folder instead of a file.
 - **More options:** **More** copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
 - **See every video:** choose **Open video panel** from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
 

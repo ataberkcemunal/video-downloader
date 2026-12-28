@@ -19,6 +19,8 @@ export class Task {
   /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
   live = false;
   stopped = false;
+  /** Videoya eşlik eden dosya: ağ hatasında kullanıcıyı beklemez, başarısız sayılır. */
+  side = false;
   /** Kullanıcı bitirmeden yayın kesildi; kayıt kendiliğinden tamamlandı. */
   cut = false;
   started = Date.now();
@@ -127,6 +129,7 @@ export class Task {
           await Promise.race([sleep(400 * 2 ** i), this.stopP]);
           continue;
         }
+        if (this.side) throw e;
         this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
         i = -1;
       }

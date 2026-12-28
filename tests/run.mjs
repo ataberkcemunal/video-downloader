@@ -135,6 +135,8 @@ const segRep = (n, codec) =>
 const SUBS = {
   '/alt/master.m3u8': () =>
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="en.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,SUBTITLES="s"\n/ts/v.m3u8\n',
+  '/alt/ses.m3u8': () =>
+    '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original Audio",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="en",URI="/sep/a.m3u8?en"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Turkish",AUTOSELECT=YES,LANGUAGE="tr",URI="/sep/a.m3u8?tr"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.64001e,mp4a.40.2",AUDIO="a",SUBTITLES="s"\n/sep/v.m3u8\n',
   '/alt/tr.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ntr0.vtt\n#EXTINF:4,\ntr1.vtt\n#EXTINF:4,\nyok.vtt\n#EXT-X-ENDLIST\n',
   '/alt/en.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\nen.vtt\n#EXT-X-ENDLIST\n',
   '/alt/en.vtt': vtt('Hello', '00:02.000', '00:03.000'),
@@ -1855,6 +1857,30 @@ PAGES['alt-dash.html'] =
 PAGES['alt-dosya.html'] =
   '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 src="/direct.mp4" controls muted width=640 height=360><track kind=subtitles srclang=tr label="Türkçe" src="/alt/film.tr.vtt"><track kind=metadata src="/alt/kareler.vtt"></video><script>const ayar={tracks:[{file:"\\/alt\\/kapali.srt",label:"Kapalı",srclang:"tr"}]};fetch("/alt/oynatici.vtt").then(r=>r.text());const x=new XMLHttpRequest();x.open("GET","/alt/kareler.vtt");x.responseType="arraybuffer";x.send()</script>';
 PAGES['alt-iki.html'] = PAGES['alt-dosya.html'] + '<video id=v2 src="/direct.mp4?2" width=300 height=200></video>';
+PAGES['alt-bozuk.html'] =
+  '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 src="/direct.mp4" controls muted width=640 height=360><track kind=subtitles srclang=tr src="/alt/yok-boyle.vtt"></video>';
+PAGES['ses.html'] =
+  '<!doctype html><meta charset=utf-8><title>Film</title><script src="/mod/hls.js/dist/hls.min.js"></script><video id=v1 controls muted width=640 height=360 style="display:block;margin:40px"></video><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,...(location.search==="?calan"?{audioPreference:{lang:"tr"}}:{})});h.loadSource("/alt/ses.m3u8");h.attachMedia(v1)</script>';
+const srtOf = (f) =>
+  [...fs.readFileSync(f, 'utf8').matchAll(/00:00:0(\S+) --> 00:00:0(\S+)\n([^]*?)\n(?=\n|$)/g)]
+    .map((m) => `${m[1]}>${m[2]} ${m[3].replace(/\n/g, '/')}`)
+    .join('|');
+const options = (p, label) =>
+  p.evaluate((l) => {
+    const s = [...__vy.ui.pins.get(v1).menu.querySelectorAll('select')].find((x) => x.ariaLabel === l);
+    return s ? [...s.options].map((o) => o.text) : [];
+  }, label);
+const choose = async (p, label, text) => {
+  await p.evaluate(
+    ([l, t]) => {
+      const s = [...__vy.ui.pins.get(v1).menu.querySelectorAll('select')].find((x) => x.ariaLabel === l);
+      s.value = [...s.options].find((o) => o.text === t).value;
+      s.dispatchEvent(new Event('change'));
+    },
+    [label, text],
+  );
+  await p.waitForTimeout(400);
+};
 const openMenu = async (p) => {
   await p.setViewportSize({ width: 900, height: 700 });
   await p.waitForFunction(() => v1.readyState >= 2);
@@ -1869,27 +1895,23 @@ for (const [id, page, rows, pick, name, want] of [
   ['dash-wvtt', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'Türkçe', 'Film [360p].tr.srt', '2,000>4,500 Birinci|6,000>7,000 İkinci'],
   ['dash-stpp', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'İngilizce', 'Film [360p].en.srt', '2,000>4,500 One/two|6,000>7,000 Three'],
   ['dash-ttml', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'Almanca', 'Film [360p].de.srt', '2,480>3,000 Eins zwei|6,000>7,000 Drei'],
-  ['track', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Türkçe', 'Film.tr.Türkçe.srt', '2,000>3,000 Dosya'],
-  ['ayar-win1254', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Kapalı', 'Film.tr.Kapalı.srt', '2,000>3,000 şığ'],
-  ['agdan', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Altyazı', 'Film.Altyazı.srt', '2,000>3,000 Ağdan'],
+  ['track', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı · oynatici.vtt', 'Türkçe', 'Film.tr.Türkçe.srt', '2,000>3,000 Dosya'],
+  ['ayar-win1254', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı · oynatici.vtt', 'Kapalı', 'Film.tr.Kapalı.srt', '2,000>3,000 şığ'],
+  ['agdan', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı · oynatici.vtt', 'Altyazı · oynatici.vtt', 'Film.Altyazı.srt', '2,000>3,000 Ağdan'],
 ]) {
   test(`altyazi-${id}`, async (key) => {
     const p = await open(page);
     await openMenu(p);
-    await clickRow(p, /^Altyazılar/);
-    const got = (await menuRows(p)).rows.map((r) => r.t.replace(/SRT.*$/, '')).slice(1);
+    assert((await options(p, 'Altyazı')).join() === `Yok,${rows},Tümü`, `seçenekler: ${await options(p, 'Altyazı')}`);
+    assert(!(await menuRows(p)).rows.some((x) => /Yalnızca altyazı/.test(x.t)), 'seçim yokken satır var');
+    await choose(p, 'Altyazı', pick);
     await shot(p, key);
-    assert(got.join() === rows, `satırlar: ${got}`);
     const r = await grab(p, key, async (q) => {
-      await clickRow(q, new RegExp(`^${pick}SRT`));
+      await clickRow(q, /^Yalnızca altyazı/);
       await q.waitForFunction(() => __vy.tasks.length && !__vy.tasks[0].active);
     });
-    const text = fs.readFileSync(r.f, 'utf8');
-    const flat = [...text.matchAll(/00:00:0(\S+) --> 00:00:0(\S+)\n([^]*?)\n(?=\n|$)/g)]
-      .map((m) => `${m[1]}>${m[2]} ${m[3].replace(/\n/g, '/')}`)
-      .join('|');
-    assert(flat === want, `${flat} ≠ ${want}`);
-    assert(r.name.replace(/_/g, ' ') === name.replace(/_/g, ' '), `ad: ${r.name}`);
+    assert(srtOf(r.f) === want, `${srtOf(r.f)} ≠ ${want}`);
+    assert(r.name === name, `ad: ${r.name}`);
     assert(!p.errs.length, p.errs.join());
     await p.context().close();
     return r.name;
@@ -1901,21 +1923,133 @@ PAGES['alt-adsiz.html'] =
 test('altyazi-adsiz-dil', async (id) => {
   const p = await open('alt-adsiz.html');
   await openMenu(p);
-  await clickRow(p, /^Altyazılar/);
-  await p.waitForTimeout(1200);
-  const got = (await menuRows(p)).rows.map((r) => r.t).slice(1);
-  await shot(p, id);
-  assert(got.join() === 'TürkçeSRT,İngilizceSRT,AltyazıSRTd4w.vtt', got.join());
-  const r = await grab(p, id, (q) => clickRow(q, /^TürkçeSRT/));
+  await p.waitForTimeout(600);
+  const got = await options(p, 'Altyazı');
+  assert(got.join() === 'Yok,Türkçe,İngilizce,Altyazı · d4w.vtt,Tümü', got.join());
+  await choose(p, 'Altyazı', 'Türkçe');
+  const r = await grab(p, id, (q) => clickRow(q, /^Yalnızca altyazı/));
   assert(/\.tr\.srt$/.test(r.name), r.name);
   assert(!p.errs.length, p.errs.join());
-  return got.join(' | ');
+});
+/** Eylemden sonra inen dosyaların hepsi: ad → yol */
+async function grabMany(p, id, n, act) {
+  const got = [];
+  p.on('download', (d) => got.push(d));
+  await act(p);
+  await until(() => got.length >= n, 30000);
+  await p.waitForTimeout(700);
+  const res = {};
+  for (const [i, d] of got.entries()) {
+    const name = d.suggestedFilename(),
+      f = path.join(out, `${id}-${i}.${name.split('.').pop()}`);
+    await d.saveAs(f);
+    res[name] = f;
+  }
+  return res;
+}
+test('altyazi-videoyla', async (id) => {
+  const p = await open('alt-hls.html');
+  await openMenu(p);
+  await choose(p, 'Altyazı', 'Türkçe');
+  const got = await grabMany(p, id, 2, (q) => clickRow(q, /^360p/));
+  assert(Object.keys(got).sort().join() === 'Film [360p].mp4,Film [360p].tr.srt', Object.keys(got).join());
+  const r = verify(got['Film [360p].mp4']);
+  assert(!r.bad.length, r.bad.join('; '));
+  assert(srtOf(got['Film [360p].tr.srt']).startsWith('2,000>4,500 Birinci'), srtOf(got['Film [360p].tr.srt']));
+  assert(!p.errs.length, p.errs.join());
+  return r.info;
+});
+// Önceki videoda seçilen dil hatırlanır; menü açılmadan, tek tıkla da iner.
+for (const [id, page, lang, want] of [
+  ['hls', 'alt-hls.html', 'tr', 'Film [360p].mp4,Film [360p].tr.srt'],
+  ['tumu', 'alt-hls.html', 'all', 'Film [360p].en.srt,Film [360p].mp4,Film [360p].tr.srt'],
+  ['dosya', 'alt-adsiz.html', 'en', 'Film.en.srt,Film.mp4'],
+  ['dil-yok', 'alt-hls.html', 'fr', 'Film [360p].mp4'],
+]) {
+  test(`altyazi-tek-tik-${id}`, async (key) => {
+    const p = await open(page, 'tr-TR', { settings: { subLang: lang } });
+    await p.setViewportSize({ width: 900, height: 700 });
+    await p.waitForFunction(() => v1.readyState >= 2);
+    const b = await hoverPin(p, 'v1');
+    const got = await grabMany(p, key, want.split(',').length, (q) => q.mouse.click(b.x + 20, b.y + 18));
+    assert(Object.keys(got).sort().join() === want, Object.keys(got).sort().join());
+    assert(!p.errs.length, p.errs.join());
+    await p.context().close();
+  });
+}
+test('altyazi-hatasi-videoyu-durdurmaz', async (id) => {
+  const p = await open('alt-bozuk.html');
+  await openMenu(p);
+  await choose(p, 'Altyazı', 'Türkçe');
+  const got = await grabMany(p, id, 1, async (q) => {
+    await clickRow(q, /^Özgün dosya/);
+    await q.waitForFunction(() => /Altyazı indirilemedi: Türkçe/.test(__vy.ui.toasts.textContent), null, { timeout: 20000 });
+  });
+  assert(Object.keys(got).join() === 'Film.mp4', Object.keys(got).join());
+});
+// "Kayıt yerini sor" açıkken klasör bir kez sorulur; var olan dosyanın üstüne yazılmaz.
+test('altyazi-klasore', async () => {
+  const p = await open('alt-hls.html', 'tr-TR', { settings: { askWhere: true, subLang: 'tr' } });
+  await p.evaluate(async () => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('x', { create: true });
+    await d.getFileHandle('Film [360p].tr.srt', { create: true });
+    window.__asked = 0;
+    window.showDirectoryPicker = async () => (window.__asked++, d);
+    window.__names = async () => {
+      const r = [];
+      for await (const [n, h] of d.entries()) r.push(`${n}:${(await h.getFile()).size > 0}`);
+      return r.sort().join('|');
+    };
+  });
+  await openMenu(p);
+  await clickRow(p, /^360p/);
+  await p.waitForFunction(() => __vy.tasks.length === 2 && __vy.tasks.every((t) => t.status === 'done'), null, { timeout: 30000 });
+  const [names, asked] = await p.evaluate(async () => [await window.__names(), window.__asked]);
+  assert(names === 'Film [360p].mp4:true|Film [360p].tr (1).srt:true|Film [360p].tr.srt:false' && asked === 1, `${asked} ${names}`);
+  assert(!p.errs.length, p.errs.join());
+});
+// Ses: hatırlanan dil, yoksa oynatıcıda çalan, o da bilinmiyorsa sitenin varsayılanı.
+for (const [id, page, store, want] of [
+  ['calan', 'ses.html?calan', {}, 'tr'],
+  ['varsayilan', 'ses.html?', {}, 'en'],
+  ['hatirlanan', 'ses.html?', { audioLang: 'tr' }, 'tr'],
+]) {
+  test(`ses-secimi-${id}`, async (key) => {
+    const p = await open(page, 'tr-TR', { settings: store });
+    await openMenu(p);
+    const sel = await p.evaluate(() => {
+      const s = [...__vy.ui.pins.get(v1).menu.querySelectorAll('select')].find((x) => x.ariaLabel === 'Ses');
+      return [s.selectedOptions[0].text, [...s.options].map((o) => o.text).join()];
+    });
+    await shot(p, key);
+    assert(sel[0] === (want === 'tr' ? 'Türkçe' : 'Original Audio') && sel[1] === 'Original Audio,Türkçe', sel.join('|'));
+    const { f } = await grab(p, key, async (q) => {
+      const urls = [];
+      q.on('request', (r) => urls.push(r.url()));
+      await clickRow(q, /^360p/);
+      await q.waitForFunction(() => __vy.tasks.length && !__vy.tasks[0].active);
+      const asked = urls.filter((u) => /a\.m3u8/.test(u)).pop();
+      assert(asked?.endsWith(`?${want}`), `${asked} ≠ ${want}`);
+    });
+    const r = verify(f);
+    assert(!r.bad.length, r.bad.join('; '));
+    await p.context().close();
+    return sel[0];
+  });
+}
+test('secim-hatirlanir', async () => {
+  const p = await open('ses.html?');
+  await openMenu(p);
+  await choose(p, 'Ses', 'Türkçe');
+  await choose(p, 'Altyazı', 'Türkçe');
+  assert(await p.evaluate(() => __store.settings.audioLang === 'tr' && __store.settings.subLang === 'tr'), 'dil saklanmadı');
+  await choose(p, 'Altyazı', 'Yok');
+  assert(await p.evaluate(() => __store.settings.subLang === ''), '"Yok" saklanmadı');
 });
 test('altyazi-iki-video', async () => {
   const p = await open('alt-iki.html');
   await openMenu(p);
-  await clickRow(p, /^Altyazılar1/);
-  await clickRow(p, /Geri/);
+  assert((await options(p, 'Altyazı')).join() === 'Yok,Türkçe', 'kesin olan altyazı seçilemiyor');
   await clickRow(p, /^Diğer/);
   const t = (await menuRows(p)).rows.map((r) => r.t);
   assert(t.some((x) => /başka videoya ait/.test(x)) && t.includes('KapalıSRT'), t.join('|'));

@@ -168,6 +168,11 @@ const SUBS = {
   '/alt/film.tr.vtt': vtt('Dosya', '00:02.000', '00:03.000'),
   '/alt/oynatici.vtt': vtt('Ağdan', '00:02.000', '00:03.000'),
   '/alt/kareler.vtt': vtt('kare.jpg#xywh=0,0,10,10', '00:02.000', '00:03.000'),
+  '/alt/a1x.vtt': vtt('Ben bunu bilmiyordum. Bu çok güzel bir şey ama sen neden bana söylemedin?', '00:02.000', '00:03.000'),
+  '/alt/b2y.vtt': vtt('I do not know what you mean. This is the house that we have.', '00:02.000', '00:03.000'),
+  '/alt/c3z.vtt': vtt('I do not know what you mean. This is the house that we have.', '00:02.000', '00:03.000'),
+  '/alt/d4w.vtt': vtt('Xyzzy', '00:02.000', '00:03.000'),
+  '/alt/e5q.vtt': vtt('a.jpg#xywh=0,0,1,1', '00:02.000', '00:03.000'),
   '/alt/kapali.srt': () => Buffer.from('1\n00:00:02,000 --> 00:00:03,000\n\xfe\xfd\xf0\n', 'latin1'),
 };
 const s1 = http.createServer((q, r) => serve(q, r, false)).listen(8801);
@@ -1872,7 +1877,7 @@ for (const [id, page, rows, pick, name, want] of [
     const p = await open(page);
     await openMenu(p);
     await clickRow(p, /^Altyazılar/);
-    const got = (await menuRows(p)).rows.map((r) => r.t.replace(/SRT$/, '')).slice(1);
+    const got = (await menuRows(p)).rows.map((r) => r.t.replace(/SRT.*$/, '')).slice(1);
     await shot(p, key);
     assert(got.join() === rows, `satırlar: ${got}`);
     const r = await grab(p, key, async (q) => {
@@ -1890,6 +1895,22 @@ for (const [id, page, rows, pick, name, want] of [
     return r.name;
   });
 }
+// Site ne ad ne dil veriyor: dil metinden bulunur, kopya ve küçük resim listesi elenir.
+PAGES['alt-adsiz.html'] =
+  '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 src="/direct.mp4" controls muted width=640 height=360></video><script>const ayar={subs:["/alt/d4w.vtt","/alt/b2y.vtt","/alt/c3z.vtt","/alt/e5q.vtt","/alt/a1x.vtt"]}</script>';
+test('altyazi-adsiz-dil', async (id) => {
+  const p = await open('alt-adsiz.html');
+  await openMenu(p);
+  await clickRow(p, /^Altyazılar/);
+  await p.waitForTimeout(1200);
+  const got = (await menuRows(p)).rows.map((r) => r.t).slice(1);
+  await shot(p, id);
+  assert(got.join() === 'TürkçeSRT,İngilizceSRT,AltyazıSRTd4w.vtt', got.join());
+  const r = await grab(p, id, (q) => clickRow(q, /^TürkçeSRT/));
+  assert(/\.tr\.srt$/.test(r.name), r.name);
+  assert(!p.errs.length, p.errs.join());
+  return got.join(' | ');
+});
 test('altyazi-iki-video', async () => {
   const p = await open('alt-iki.html');
   await openMenu(p);

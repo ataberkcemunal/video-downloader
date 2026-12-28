@@ -5,7 +5,7 @@ import { DrmError, fmtSize, fmtTime } from '../core/util.js';
 import { audiosFor, fits, itemOf, items } from '../items.js';
 import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
-import { subLabel, subsFor } from '../subtitles.js';
+import { identify, subLabel, subsFor } from '../subtitles.js';
 import { fileOf, h, resOf } from './dom.js';
 
 const join = (...x) => x.filter(Boolean).join(' · ');
@@ -43,19 +43,24 @@ export const menu = {
     const now = resOf(v);
     const subs = subsFor(it, v, this.pageVideos().length < 2);
     const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
-    const subRows = (list) =>
-      list.map((s) =>
-        this.row(
-          subLabel(s),
-          'SRT',
-          this.pick(() => downloadSubtitle(s, it, v, list)),
-        ),
-      );
+    const subRows = (list) => {
+      const labels = list.map(subLabel);
+      return list.map((s, i) => {
+        // Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır.
+        const vague = (!s.lang && !s.name) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
+        const file = vague && /^http/.test(s.url || '') ? fileOf(s.url) : '';
+        const save = this.pick(() => downloadSubtitle(s, it, v, list));
+        return this.row(labels[i], 'SRT', save, file, file && (() => file));
+      });
+    };
     if (this.view === 'subs') {
+      identify(subs.sure, it?.referer);
       this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
+      this.refresh(el);
       return;
     }
     if (this.view === 'more') {
+      identify(subs.maybe, it?.referer);
       this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
         this.row(L('‹ Geri', '‹ Back'), '', go('main')),
         ...(it?.url ? this.links(it) : []),

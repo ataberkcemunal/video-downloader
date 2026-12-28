@@ -57,7 +57,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
-.i small{white-space:nowrap}.i .d{white-space:normal}
+.i small{white-space:nowrap}.i .d{white-space:normal;overflow-wrap:anywhere}
 button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i small:empty{display:none}
 .i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}

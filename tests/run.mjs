@@ -988,7 +988,7 @@ for (const [id, page, start, act] of [
       // Kapanan sayfanın indirme olayı Playwright'a her zaman ulaşmaz; diske inen dosyaya bakılır.
       if (act === 'close') await p.close({ runBeforeUnload: true });
       else p.reload().catch(() => {});
-      const files = () => fs.readdirSync(dir).filter((x) => fs.statSync(path.join(dir, x)).size > 1000);
+      const files = () => fs.readdirSync(dir).filter((x) => fs.statSync(path.join(dir, x), { throwIfNoEntry: false })?.size > 1000);
       await until(() => files().length);
       await new Promise((r) => setTimeout(r, 500));
       fs.copyFileSync(path.join(dir, files()[0]), f);
@@ -2062,6 +2062,7 @@ test('kesinti-kendiliginden-surer', async (id) => {
     await dl('hls')(q);
     states = await q.evaluate(() => [...window.__seen].join());
   });
+  await until(() => states !== undefined); // indirme olayı, durum kaydı okunmadan gelebilir
   assert(/run:true/.test(states) && !/pause|err/.test(states), states);
   const r = verify(f);
   assert(!r.bad.length, r.bad.join('; '));

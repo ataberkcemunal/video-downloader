@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-28
+
 ### Added
 - **Subtitles** in the video menu saves a subtitle as an SRT file named after the video. It covers HLS and DASH streams, `<track>` elements, and subtitle files that the player loads or lists in its settings. When a page has several videos, files that can’t be matched to one are under **More**.
 
@@ -145,7 +147,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.0
 [1.6.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.1
 [1.6.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.0
 [1.5.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.5.0

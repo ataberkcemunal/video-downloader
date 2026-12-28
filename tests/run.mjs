@@ -267,7 +267,7 @@ async function open(page, locale = 'tr-TR', store = null, own = null) {
   p.errs = [];
   p.on('pageerror', (e) => p.errs.push(e.message));
   p.on('console', (m) => {
-    if (/Video Yakalayıcı/.test(m.text())) p.errs.push(m.text());
+    if (/\[Video Downloader\]/.test(m.text())) p.errs.push(m.text());
   });
   await ctx.exposeFunction('__gm', async ({ url, headers }) => {
     try {
@@ -1629,15 +1629,15 @@ test('cerceve-mesaji-muhurlu', async () => {
     f.src = 'http://127.0.0.1:8801/ts.html';
     document.body.append(f);
     for (const m of [
-      { __videoYakalayici: 1, type: 'direct', url: 'http://banka.example/x.mp4' },
-      { __videoYakalayici: 1, json: '{"type":"direct","url":"http://banka.example/x.mp4"}' },
-      { __videoYakalayici: 1, iv: new Uint8Array(12), data: new ArrayBuffer(64) },
+      { __videoDownloader: 1, type: 'direct', url: 'http://banka.example/x.mp4' },
+      { __videoDownloader: 1, json: '{"type":"direct","url":"http://banka.example/x.mp4"}' },
+      { __videoDownloader: 1, iv: new Uint8Array(12), data: new ArrayBuffer(64) },
     ])
       postMessage(m, '*');
   });
   await waitItem(p, 'hls');
   const r = await p.evaluate(() => ({
-    open: __msg.some((m) => m.iv && m.data && Object.keys(m).join() === '__videoYakalayici,iv,data'),
+    open: __msg.some((m) => m.iv && m.data && Object.keys(m).join() === '__videoDownloader,iv,data'),
     leak: __msg.some((m) => JSON.stringify(m).includes('master.m3u8')),
     fake: [...__vy.items.values()].some((i) => i.url.includes('banka')),
   }));
@@ -1727,7 +1727,7 @@ test('klavye-ve-ekran-okuyucu', async () => {
     __vy.ui.dockMenu.getAttribute('aria-label'),
     __vy.ui.toasts.getAttribute('role'),
   ]);
-  assert(panel.join() === 'dialog,Video Yakalayıcı,status', panel.join());
+  assert(panel.join() === 'dialog,Video Downloader,status', panel.join());
   assert(/^go/.test(await at()), `odak panelde değil: ${await at()}`);
   const bad = await p.evaluate(
     () =>

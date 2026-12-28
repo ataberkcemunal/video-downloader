@@ -25,7 +25,7 @@ export function rescueAll() {
         t.rescue();
         saved = true;
       } catch (e) {
-        console.warn('[Video Yakalayıcı]', e);
+        console.warn('[Video Downloader]', e);
       }
   // Kullanıcı sayfada kalmayı seçerse çalışır.
   if (saved)

@@ -1,6 +1,5 @@
 // ==UserScript==
-// @name         Video Yakalayıcı
-// @name:en      Video Downloader
+// @name         Video Downloader
 // @namespace    video-yakalayici
 // @version      {{version}}
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.

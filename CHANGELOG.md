@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- The script is now called **Video Downloader** in every language; its Turkish name was “Video Yakalayıcı”. Tampermonkey may treat it as a new script: if both appear in the list, delete the old one. Settings may not carry over.
+
 ## [1.9.0] - 2026-12-28
 
 ### Added

@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Subtitles** in the video menu saves a subtitle as an SRT file named after the video. It covers HLS and DASH streams, `<track>` elements, and subtitle files that the player loads or lists in its settings. When a page has several videos, files that can’t be matched to one are under **More**.
+
+### Fixed
+- The menu now closes when you click the browser’s own playback bar, a player that keeps clicks to itself, or outside an embedded player.
+
 ## [1.6.1] - 2026-12-27
 
 ### Changed

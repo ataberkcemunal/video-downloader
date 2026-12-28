@@ -4,6 +4,7 @@ import { absUrl, isHttp, nextId } from './core/util.js';
 import { view } from './core/view.js';
 import { scanText } from './hooks.js';
 import { addItem, items, typeOf } from './items.js';
+import { scanSubs } from './subtitles.js';
 
 // ── DOM taraması ──
 export const recordItems = new WeakMap();
@@ -45,6 +46,11 @@ export function scanLinks() {
     if (t) addItem({ type: t, url: a.href, title: a.textContent.trim().slice(0, 200) || document.title, page: '', maybe: true });
   }
   for (const s of document.querySelectorAll('script:not([src])')) scanText(s.textContent);
+}
+/** Oynatıcı ayarlarındaki altyazılar; menü açılınca aranır. */
+export function scanScripts() {
+  for (const s of document.querySelectorAll('script:not([src])'))
+    if (s.textContent.length < 3e6) scanSubs(s.textContent.replace(/\\\//g, '/'));
 }
 let scanTimer = 0;
 export function scheduleScan() {

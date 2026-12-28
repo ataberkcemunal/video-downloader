@@ -2,6 +2,7 @@ import { download } from '../actions.js';
 import { L } from '../core/env.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { itemOf, items } from '../items.js';
+import { scanScripts } from '../scan.js';
 import { settings } from '../settings.js';
 import { fileOf, h, icon, resOf, visibleRect } from './dom.js';
 import { newVersion } from '../update.js';
@@ -165,6 +166,7 @@ export const panel = {
     this.panelFor = this.panelFor === v ? null : v;
     this.menuFor = null;
     this.view = 'main';
+    if (this.panelFor) scanScripts();
     this.render();
   },
   /** Videonun o anki karesi. Tuval okunmadığı, yalnızca gösterildiği için başka kökenli videolarda da çalışır. */

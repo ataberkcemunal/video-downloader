@@ -21,6 +21,7 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 - **Download:** hover over a video and click the download icon. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
+- **Subtitles:** if the video has any, the same menu shows **Subtitles**. Pick a language to save it as an `.srt` file named after the video.
 - **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB.
 - **More options:** **More** copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
 - **See every video:** choose **Open video panel** from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
@@ -39,12 +40,15 @@ The interface is in Turkish when the browser language is Turkish, and in English
 | HEVC, AC-3 or MP3 inside MPEG-TS | Original `.ts` |
 | DRM (Widevine, PlayReady, FairPlay) | Not supported, by design |
 
+Subtitles are saved as SRT. They are read from HLS and DASH streams (WebVTT, TTML, `wvtt`, `stpp`), `<track>` elements, and `.vtt`, `.srt`, `.ttml` or `.dfxp` files that the player loads or lists in its settings.
+
 ## Limitations
 
 - Tested in Chrome only. Firefox and Safari are untested.
 - MP4 files containing VP9, AV1 or Opus play in VLC and Chrome but may not open in QuickTime.
 - When several similar videos make a match uncertain, the script saves the player's own stream at the quality currently playing instead of guessing.
 - Streams from players that run inside a Web Worker cannot be captured, only recorded in real time.
+- Subtitles are not offered for live streams, and closed captions embedded in the video (CEA-608/708) or sent in a site’s own format are not read.
 - AES-128 streams need an HTTPS page. Live DASH can only be saved from the player's stream.
 - On plain HTTP pages, video addresses found inside an iframe are passed to the top page unencrypted. On HTTPS they are encrypted.
 - The script never sends requests that bypass CORS to private network addresses from a public site.
@@ -61,7 +65,8 @@ The source is split into modules in `src/`. Rollup bundles them into [`src/video
 | `src/main.js` | Startup and Tampermonkey menu |
 | `src/hooks.js`, `src/scan.js`, `src/frames.js`, `src/capture.js` | Finding videos: network, DOM, iframes, Media Source |
 | `src/items.js`, `src/actions.js`, `src/download.js` | Matching videos to streams and downloading them |
-| `src/manifest/`, `src/media/` | HLS and DASH parsers, demuxers and the MP4 writer |
+| `src/subtitles.js` | Finding and saving subtitles |
+| `src/manifest/`, `src/media/` | HLS and DASH parsers, demuxers, subtitle formats and the MP4 writer |
 | `src/core/` | Requests, tasks, file output, shared helpers |
 | `src/ui/` | Button, menu and panel |
 

@@ -9,6 +9,7 @@ import { downloadDirect, downloadLive, downloadStreams } from './download.js';
 import { VIDEO_EXT, buildSources, isLive, itemOf, items, resolveItem, srcItem, streamItem, videoOf } from './items.js';
 import { recordItems, scanDom } from './scan.js';
 import { settings } from './settings.js';
+import { downloadSub, subLabel } from './subtitles.js';
 
 const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
 const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
@@ -113,8 +114,19 @@ export async function download(it, toDisk, el = videoOf(it)) {
       ),
     );
   const o = it.opts[it.opt];
+  const listed = items.get(it.key);
+  if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
   const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
   return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
+}
+/** Altyazıyı videoyla aynı adla kaydeder: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
+export function downloadSubtitle(sub, it, el, all = [sub]) {
+  const h = it?.opts?.[it.lastOpt ?? it.opt]?.h,
+    lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
+  const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
+  const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
+  const name = `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+  return launch(name, settings.askWhere, (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it), el);
 }
 /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
 export function recordCapture(cap, el = cap.video()) {

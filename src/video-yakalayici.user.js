@@ -169,6 +169,7 @@
     '3gp': 'video/3gpp',
     wav: 'audio/wav',
     flac: 'audio/flac',
+    srt: 'application/x-subrip',
   };
   const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
   /** Sunucuların kullandığı standart dışı adlar */
@@ -1332,7 +1333,9 @@
   };
 
   class Mp4Demuxer {
-    constructor() {
+    /** @param {Record<string, string>} kinds Okunacak iz türleri: hdlr → tür */
+    constructor(kinds = { vide: 'video', soun: 'audio' }) {
+      this.kinds = kinds;
       this.q = new ByteQueue();
       this.tracks = new Map();
       this.next = {};
@@ -1405,7 +1408,7 @@
           mdia = child(b, trak, 'mdia');
         const md = child(b, mdia, 'mdhd'),
           hd = child(b, mdia, 'hdlr');
-        const kind = { vide: 'video', soun: 'audio' }[tag4(b, hd.from + 8)];
+        const kind = this.kinds[tag4(b, hd.from + 8)];
         if (!kind || seen.has(kind)) continue;
         seen.add(kind);
         const v1 = b[tk.from] === 1,
@@ -1415,7 +1418,7 @@
         const stsd = child(b, child(b, child(b, mdia, 'minf'), 'stbl'), 'stsd');
         const entries = [];
         for (const e of boxes(b, stsd.from + 8, stsd.to)) {
-          if (e.type === 'encv' || e.type === 'enca') throw new DrmError();
+          if (/^enc[vat]$/.test(e.type)) throw new DrmError();
           entries.push(b.slice(e.at, e.to));
         }
         let mediaTime = 0;
@@ -2640,6 +2643,7 @@
       .filter(Boolean);
     const variants = [],
       audios = [],
+      subs = new Map(),
       segs = [];
     let inf = null,
       dur = 0,
@@ -2667,7 +2671,7 @@
       if (tag === '#EXT-X-STREAM-INF') inf = attrs(v);
       else if (tag === '#EXT-X-MEDIA') {
         const a = attrs(v);
-        if (a.TYPE === 'AUDIO')
+        if (a.TYPE === 'AUDIO') {
           audios.push({
             group: a['GROUP-ID'],
             name: a.NAME || a.LANGUAGE || L('Ses', 'Audio'),
@@ -2675,6 +2679,13 @@
             url: a.URI ? absUrl(a.URI, base) : null,
             def: a.DEFAULT === 'YES',
           });
+        } else if (a.TYPE === 'SUBTITLES' && a.URI) {
+          // Aynı altyazı her kalite grubunda yinelenebilir.
+          const url = absUrl(a.URI, base),
+            forced = a.FORCED === 'YES',
+            k = [a.LANGUAGE, a.NAME, forced].join('|');
+          if (url && !subs.has(k)) subs.set(k, { key: url, url, hls: true, lang: a.LANGUAGE || '', name: a.NAME || '', forced });
+        }
       } else if (tag === '#EXTINF') dur = parseFloat(v) || 0;
       else if (tag === '#EXT-X-DISCONTINUITY') disc++;
       else if (tag === '#EXT-X-MEDIA-SEQUENCE') seq = parseInt(v, 10) || 0;
@@ -2716,7 +2727,14 @@
         }
       }
     }
-    if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw), audios, drm };
+    if (variants.length)
+      return {
+        master: true,
+        variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw),
+        audios,
+        subs: [...subs.values()],
+        drm,
+      };
     return { master: false, segs, live, target, drm, duration: time };
   }
 
@@ -2731,6 +2749,7 @@
     }
     return new DOMParser().parseFromString(src, 'application/xml');
   }
+
   /** Bozuk süre bilgisi milyonlarca (ya da sonsuz) parça üretip sekmeyi kilitlemesin. */
   function checkCount(n) {
     if (!(n <= 2e5)) throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
@@ -2776,8 +2795,9 @@
             if (kids(R, 'ContentProtection').length) drm = true;
             const at = (n) => R.getAttribute(n) || A.getAttribute(n) || '';
             const mime = at('mimeType') || `${A.getAttribute('contentType') || ''}/`;
-            const kind = mime.split('/')[0];
-            if (kind !== 'video' && kind !== 'audio') continue;
+            const isText = /^(wvtt|stpp)/.test(at('codecs')) || A.getAttribute('contentType') === 'text' || /^text\/|ttml\+xml/.test(mime);
+            const kind = isText ? 'text' : mime.split('/')[0];
+            if (kind !== 'video' && kind !== 'audio' && kind !== 'text') continue;
             const rBase = baseOf(R, aBase);
             const chain = [R, A, P];
             const find = (n) => chain.map((e) => kids(e, n)[0]).filter(Boolean);
@@ -2795,6 +2815,8 @@
               fps: rate(at('frameRate')),
               codecs: at('codecs'),
               lang: at('lang'),
+              name: kids(A, 'Label')[0]?.textContent.trim() || '',
+              forced: kids(A, 'Role').some((r) => /^forced/.test(r.getAttribute('value') || '')),
               segs: [],
             };
             const tmpl = find('SegmentTemplate'),
@@ -2880,14 +2902,15 @@
         }
         return reps;
       })
-      .filter((r) => r.length);
+      .filter((r) => r.some((x) => x.kind !== 'text'));
     if (!periods.length) throw new Error(L('MPD içinde oynatılabilir akış yok', 'The MPD has no playable stream'));
     // Sonraki dönemlerde, seçilen kaliteye en yakın akışı bul ve uç uca ekle.
     const join = (rep) => ({
       ...rep,
       segs: periods.flatMap((p, i) => {
         if (!i) return rep.segs;
-        const c = p.filter((r) => r.kind === rep.kind);
+        // Başka dilin altyazısı, eksik altyazının yerini tutmaz.
+        const c = p.filter((r) => r.kind === rep.kind && (r.kind !== 'text' || (r.lang === rep.lang && r.forced === rep.forced)));
         const score = (r) => (r.lang === rep.lang ? 0 : 1e12) + Math.abs(r.h - rep.h) * 1e8 + Math.abs(r.bw - rep.bw);
         return c.length ? c.sort((a, b) => score(a) - score(b))[0].segs : [];
       }),
@@ -2897,7 +2920,13 @@
         .filter((r) => r.kind === k)
         .sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw)
         .map(join);
-    return { videos: pick('video'), audios: pick('audio'), live, drm, duration: total ?? clock };
+    // Aynı altyazı birden çok biçimde sunulabilir; dil ve ada göre ilki alınır.
+    const subs = new Map();
+    for (const r of pick('text')) {
+      const k = [r.lang, r.name, r.forced].join('|');
+      if (r.segs.length && !subs.has(k)) subs.set(k, { key: `${base}#${k}`, lang: r.lang, name: r.name, forced: r.forced, segs: r.segs });
+    }
+    return { videos: pick('video'), audios: pick('audio'), subs: [...subs.values()], live, drm, duration: total ?? clock };
   }
 
   const items = new Map();
@@ -2981,12 +3010,13 @@
             const pl = parseM3U8(text, it.url);
             it.drm = pl.drm;
             if (pl.master) {
-              for (const u of [...pl.variants, ...pl.audios])
+              for (const u of [...pl.variants, ...pl.audios, ...pl.subs])
                 if (u.url && u.url !== it.key) {
                   childUrls.add(u.url);
                   items.delete(u.url);
                 }
               it.master = pl;
+              it.subs = pl.subs;
               const m = parseM3U8(await getText(pl.variants[0].url, { referer: it.referer }), pl.variants[0].url);
               Object.assign(it, { duration: m.duration, live: m.live, drm: pl.drm || m.drm });
               it.opts = pl.variants.map((v) => ({ ...v, label: optLabel(v, m.live ? 0 : m.duration) }));
@@ -2998,7 +3028,7 @@
               });
           } else {
             const mpd = parseMPD(text, it.url);
-            Object.assign(it, { mpd, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
+            Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
             it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
           }
           const auds = it.mpd
@@ -3083,348 +3113,6 @@
     return media().find((v) => itemOf(v) === it) || null;
   }
 
-  const MAX_TEXT = 6e6;
-  const mseActive = () => mseList.some((c) => c.buffers.length);
-  const LINK_RE = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^\s"'<>\\]*)?(?=["'\s<>\\]|$)/gi;
-  function scanText(text) {
-    if (text.length > MAX_TEXT || !/\.(m3u8|mpd|mp4|webm|m4v|mov)/i.test(text)) return;
-    const flat = text
-      .replace(/\\u002f/gi, '/')
-      .replace(/\\\//g, '/')
-      .replace(/\\u0026/gi, '&')
-      .replace(/&amp;/g, '&');
-    let n = 0;
-    for (const m of flat.matchAll(LINK_RE)) {
-      if (++n > 40) break;
-      const t = typeOf(m[0]);
-      if (t) addItem({ type: t, url: m[0], maybe: true });
-    }
-  }
-  function sniffBody(url, text) {
-    const head = text.slice(0, 500);
-    if (/^\s*#EXTM3U/.test(head)) addItem({ type: 'hls', url, text });
-    else if (/<MPD[\s>]/.test(head) || (/^\s*<\?xml/.test(head) && /<MPD[\s>]/.test(text.slice(0, 3000))))
-      addItem({ type: 'dash', url, text });
-    else if (/^\s*[[{]/.test(head)) scanText(text);
-  }
-  const TEXTY = /mpegurl|dash\+xml|json|text\/(plain|xml)|application\/(xml|octet-stream)|^$/i;
-  function noteMedia(url, ctype, status) {
-    const t = typeOf(url, ctype);
-    if (t === 'direct' && (mseActive() || status === 404)) return; // MSE oynatıcısının parçaları
-    if (t === 'direct') addItem({ type: t, url });
-  }
-  function hookNetwork() {
-    wrap(W, 'fetch', (f, self, args) => {
-      const p = Reflect.apply(f, self, args);
-      p.then((r) => {
-        const ct = r.headers.get('content-type') || '',
-          url = r.url || absUrl(String(args[0]?.url || args[0]));
-        if (!r.ok || !url) return;
-        const t = typeOf(url, ct),
-          len = +r.headers.get('content-length') || 0;
-        // Uzunluğu bildirilmeyen akış (sohbet, günlük) sonsuz sürebilir: sınıra gelince bırak.
-        if (t === 'hls' || t === 'dash' || (/json|text\/plain|xml/i.test(ct) && len < MAX_TEXT))
-          readText(r.clone(), MAX_TEXT)
-            .then((x) => {
-              if (x) sniffBody(url, x);
-            })
-            .catch(() => {});
-        else noteMedia(url, ct, r.status);
-      }).catch(() => {});
-      return p;
-    });
-    const XP = W.XMLHttpRequest?.prototype;
-    const opened = new WeakMap(); // XHR → son açılan adres; aynı nesne defalarca açılabilir
-    const onLoad = ({ target: x }) => {
-      try {
-        const url = x.responseURL || absUrl(opened.get(x)),
-          ct = x.getResponseHeader('content-type') || '',
-          kind = x.responseType;
-        if (x.status >= 400 || !url) return;
-        if (+x.getResponseHeader('content-length') > MAX_TEXT) {
-          noteMedia(url, ct, x.status);
-          return;
-        }
-        if (kind === '' || kind === 'text') {
-          if (TEXTY.test(ct) || typeOf(url, ct)) sniffBody(url, x.responseText);
-        } else if (kind === 'json') {
-          if (x.response) scanText(JSON.stringify(x.response));
-        } else if (kind === 'arraybuffer' && x.response) {
-          const head = new Uint8Array(x.response, 0, Math.min(400, x.response.byteLength));
-          if (tag4(head, 0) === '#EXT' || typeOf(url, ct) === 'dash') sniffBody(url, new TextDecoder().decode(x.response));
-          else noteMedia(url, ct, x.status);
-        } else noteMedia(url, ct, x.status);
-      } catch {
-        /* yoksay */
-      }
-    };
-    wrap(XP, 'open', (f, self, args) => {
-      const out = Reflect.apply(f, self, args);
-      try {
-        if (!opened.has(self)) self.addEventListener('load', onLoad);
-        opened.set(self, String(args[1]));
-      } catch {
-        /* yoksay */
-      }
-      return out;
-    });
-    try {
-      new PerformanceObserver((l) => {
-        for (const e of /** @type {PerformanceResourceTiming[]} */ (l.getEntries())) {
-          const t = typeOf(e.name);
-          if (t === 'hls' || t === 'dash') addItem({ type: t, url: e.name });
-          else if (t === 'direct' && (e.initiatorType === 'video' || e.initiatorType === 'audio' || !mseActive()))
-            noteMedia(e.name, '', e.responseStatus);
-        }
-      }).observe({ type: 'resource', buffered: true });
-    } catch {
-      /* desteklenmiyor */
-    }
-  }
-
-  // ── DOM taraması ──
-  const recordItems = new WeakMap();
-  function scanDom() {
-    for (const v of media()) {
-      for (const u of [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map((s) => s.src)]) {
-        if (isHttp(u)) addItem({ type: typeOf(u) || 'direct', url: u, el: new WeakRef(v) });
-        else if (blobUrls.has(u) && !items.has(u)) {
-          items.set(u, {
-            key: u,
-            type: 'blob',
-            blob: blobUrls.get(u).blob,
-            state: 'ok',
-            title: document.title,
-            at: Date.now(),
-            size: blobUrls.get(u).blob.size,
-          });
-          view.changed();
-        }
-      }
-      const opaque = v.srcObject || (/^blob:/.test(v.currentSrc) && !blobUrls.has(v.currentSrc));
-      if (opaque && v.localName === 'video' && v.readyState >= 2 && !recordItems.has(v) && !mseList.some((c) => c.bytes && c.video() === v)) {
-        recordItems.set(v, { key: `rec:${nextId()}`, type: 'record', el: v, state: 'ok' });
-        view.changed();
-      }
-    }
-  }
-  /** Yalnızca panelde gösterilen olası adresler; pahalı olduğu için sadece panel açılırken aranır. */
-  function scanLinks() {
-    for (const m of /** @type {NodeListOf<HTMLMetaElement>} */ (
-      document.querySelectorAll('meta[property^="og:video"],meta[name="twitter:player:stream"]')
-    )) {
-      const url = absUrl(m.content),
-        t = typeOf(url);
-      if (t) addItem({ type: t, url, maybe: true });
-    }
-    for (const a of /** @type {NodeListOf<HTMLAnchorElement>} */ (document.querySelectorAll('a[href]'))) {
-      const t = typeOf(a.href);
-      if (t) addItem({ type: t, url: a.href, title: a.textContent.trim().slice(0, 200) || document.title, page: '', maybe: true });
-    }
-    for (const s of document.querySelectorAll('script:not([src])')) scanText(s.textContent);
-  }
-  let scanTimer = 0;
-  function scheduleScan() {
-    if (!scanTimer)
-      scanTimer = setTimeout(() => {
-        scanTimer = 0;
-        scanDom();
-      }, 600);
-  }
-
-  // innerHTML kullanılmaz: Trusted Types uygulayan sitelerde (ör. YouTube) hata verir.
-  function h(tag, props, ...kids) {
-    const el = document.createElement(tag);
-    for (const [k, v] of Object.entries(props || {})) {
-      if (k.startsWith('aria-') || k === 'role' || !(k in el)) el.setAttribute(k, v);
-      else el[k] = v;
-    }
-    el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false && x !== ''));
-    return el;
-  }
-  const svgEl = (tag, attrs, ...kids) => {
-    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-    e.append(...kids);
-    return e;
-  };
-  const ICONS = {
-    down: [['M12 3.5v11', 'M7.5 10.2 12 14.7l4.5-4.5'], ['M4.5 15.5v1.8a3.2 3.2 0 0 0 3.2 3.2h8.6a3.2 3.2 0 0 0 3.2-3.2v-1.8']],
-    ok: [[], ['M5 12.8l4.6 4.6L19.2 7.4']],
-    bad: [[], ['M12 5.5v8.2', 'M12 18.2v.01']],
-    stop: [[], ['M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z']],
-    rec: [[], ['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', 'M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6z']],
-    play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
-    chev: [[], ['M6 9.5l6 6 6-6']],
-  };
-  /** Videonun gerçek çözünürlüğü; henüz yüklenmediyse boş. */
-  const resOf = (v) => (v?.videoHeight ? `${v.videoHeight}p` : '');
-  const icon = (name) =>
-    svgEl(
-      'svg',
-      { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
-      svgEl('g', { class: 'a' }, ...ICONS[name][0].map((d) => svgEl('path', { d }))),
-      ...ICONS[name][1].map((d) => svgEl('path', { d })),
-    );
-  const RING = 2 * Math.PI * 13;
-  const ring = () =>
-    svgEl(
-      'svg',
-      { class: 'ring', viewBox: '0 0 30 28', 'aria-hidden': 'true' },
-      svgEl('circle', { cx: 15, cy: 14, r: 13 }),
-      svgEl('circle', { cx: 15, cy: 14, r: 13, 'stroke-dasharray': RING }),
-    );
-  const setRing = (el, p) => {
-    const c = el.querySelector('.ring circle:last-child');
-    if (c) c.setAttribute('stroke-dashoffset', RING * (1 - Math.min(1, Math.max(0.03, p))));
-  };
-
-  /** Öğeyi, sayfa ve iç kaydırma alanları kaysa da verilen konumda tutar (px sapma ölçülüp düzeltilir). */
-  function placeAt(el, x, y) {
-    const b = el.getBoundingClientRect();
-    const dx = x - b.left,
-      dy = y - b.top;
-    if (Math.abs(dx) > 0.5) el.style.left = `${(el._x = (el._x || 0) + dx)}px`;
-    if (Math.abs(dy) > 0.5) el.style.top = `${(el._y = (el._y || 0) + dy)}px`;
-  }
-  /** Videonun gerçekten görünen dikdörtgeni; iç kaydırma alanlarının dışında kalan kısım sayılmaz. */
-  function visibleRect(v) {
-    const r = v.getBoundingClientRect();
-    let l = Math.max(0, r.left),
-      t = Math.max(0, r.top),
-      R = Math.min(document.documentElement.clientWidth || innerWidth, r.right),
-      B = Math.min(innerHeight, r.bottom);
-    for (
-      let p = v.parentElement || v.getRootNode().host;
-      p && p !== document.body && p !== document.documentElement;
-      p = p.parentElement || p.getRootNode().host
-    ) {
-      if (getComputedStyle(p).overflow === 'visible') continue;
-      const c = p.getBoundingClientRect();
-      l = Math.max(l, c.left);
-      t = Math.max(t, c.top);
-      R = Math.min(R, c.right);
-      B = Math.min(B, c.bottom);
-    }
-    return { w: R - l, h: B - t, left: l, top: t };
-  }
-  const parentOf = (n) => n.parentElement || n.getRootNode().host;
-  /** Noktada videoyu örten sabit/yapışkan sayfa öğesinin (başlık çubuğu, açılır pencere) alt kenarı; örten yoksa null. Oynatıcının kendi katmanları sayılmaz. */
-  function coverBottom(v, x, y, own) {
-    const hit = document.elementsFromPoint(x, y).find((n) => n !== own);
-    if (!hit) return null;
-    const line = new Set();
-    for (let p = v; p; p = parentOf(p)) line.add(p);
-    for (let p = hit; p && !line.has(p); p = parentOf(p))
-      if (/fixed|sticky/.test(getComputedStyle(p).position))
-        return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
-    return null;
-  }
-  /** Küçültülmüş bir çerçevede (tasarım önizlemesi gibi) arayüzün ekranda normal boyda görünmesi için gereken büyütme. Farklı kökenden çerçevenin ölçeği okunamaz; orada 1 döner. */
-  function frameZoom() {
-    let s = 1;
-    try {
-      for (let w = W, f; (f = w.frameElement); w = w.parent) if (f.offsetWidth) s *= f.getBoundingClientRect().width / f.offsetWidth;
-    } catch {
-      /* farklı köken */
-    }
-    return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
-  }
-  /**
-   * Adresi kopyalanan komutta tek bir değer olarak tutar. Windows'ta cmd tek tırnağı tanımaz, PowerShell çift
-   * tırnak içinde `$` ve ters tırnağı işler; ikisinde de zararsız olması için bu karakterler yüzdeyle kodlanır.
-   */
-  const shellQuote = (s, windows = /Windows/.test(navigator.userAgent)) =>
-    windows ? `"${s.replace(/["$`\s]/g, (c) => encodeURIComponent(c))}"` : `'${s.replace(/'/g, "'\\''")}'`;
-  const fileOf = (u) => {
-    try {
-      return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname;
-    } catch {
-      return u;
-    }
-  };
-
-  const CSS = `
-:host{all:initial}
-*{box-sizing:border-box;margin:0}
-.r{--fg:#f4f6f8;--mut:#bac2cc;--line:#ffffff1f;--edge:#ffffff66;--hov:#ffffff1a;--ac:#5fe3b3;--err:#ff8f86;--glass:#14171cd9;font:12.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);color-scheme:dark}
-button,select,input{font:inherit;color:inherit}
-button{cursor:pointer;border:0;background:none;padding:0}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
-svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
-.pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
-.cap{display:flex;height:36px;border-radius:12px}
-.pin .cap{transition:background-color .15s}
-.pin.idle:not(:focus-within,.open) .cap{background:#14171cb8}
-.go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
-.more{display:grid;place-items:center;width:24px;border-radius:0 11px 11px 0;color:var(--mut)}
-.more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
-.more[aria-expanded=true] svg{transform:rotate(180deg)}
-.go:hover,.more:hover{background:var(--hov);color:var(--fg)}
-.pin .go,.pin .more,.dock>.cap .go{transition:background-color .15s,color .15s}.pin .go:hover,.pin .more:hover,.dock>.cap .go:hover{background:#08090ce0}
-.pin .more{box-shadow:inset 1px 0 var(--line)}
-.pin .go>svg:first-child{transition:transform .15s}.pin .go:hover>svg:first-child{transform:scale(1.12)}
-.go .a{transition:transform .18s}.go:hover .a{transform:translateY(1.5px)}
-.go .ring{position:absolute;inset:3px 4px;width:30px;height:28px;stroke:var(--ac);stroke-width:2;transform:rotate(-90deg)}
-.go .ring circle:first-child{stroke:var(--line)}
-.go .ring circle:last-child{transition:stroke-dashoffset .3s}
-.busy>.cap .go>svg:first-child{width:14px;height:14px}
-.spin .ring{animation:s 1s linear infinite}
-.rec>.cap .go svg:first-child{stroke:var(--err)}.rec>.cap .go svg:first-child path:last-child{fill:var(--err)}
-.ok>.cap .go{color:var(--ac)}.bad>.cap .go{color:var(--err)}
-@keyframes s{to{transform:rotate(270deg)}}
-@media(prefers-reduced-motion:reduce){.dock.on>.cap svg path:last-child{animation:none!important}*{transition:none!important}.spin .ring{animation-duration:3s}}
-.menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.menu.up{top:auto;bottom:42px}
-.dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
-.dock>.cap{width:max-content;height:32px;margin-left:auto;border-radius:16px}
-.dock>.cap .go{display:flex;align-items:center;gap:6px;width:auto;padding:0 12px 0 9px;border-radius:15px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dock>.cap svg{width:16px;height:16px}.dock.down>.cap svg{color:var(--ac)}.dock.bad>.cap .go{color:var(--fg)}.dock.bad>.cap svg{color:var(--err)}
-.dock.on>.cap svg path:last-child{animation:b 1.6s ease-in-out infinite}
-@keyframes b{50%{opacity:.25}}
-.dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
-.dock .menu.panel{width:min(318px,calc(100vw - 28px));max-height:min(420px,70vh);padding-top:0}
-.top{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0 -5px;padding:8px 8px 6px 13px;background:#1c2026}
-.top b{flex:1;font-weight:600}.top button{width:24px;height:24px;border-radius:7px;color:var(--mut)}.top button:hover{background:var(--hov);color:var(--fg)}
-.card{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 9px;align-items:center;padding:5px;border-radius:9px}
-.card:hover,.card.cur{background:var(--hov)}
-.card .sub{grid-column:1/-1;margin-top:4px}
-.card .cap{height:32px;box-shadow:none;border:0;background:none}
-.card .go{width:32px;border-radius:9px}.card .go .ring{inset:1px}
-.th{position:relative;width:96px;height:54px;border-radius:7px;overflow:hidden;background:#000;color:var(--mut)}
-.th canvas,.th img{width:100%;height:100%;object-fit:contain;display:block}
-.th svg{position:absolute;inset:0;margin:auto}
-.th i{position:absolute;right:3px;bottom:3px;padding:0 4px;border-radius:4px;background:#000c;color:#fff;font:600 10.5px/15px system-ui}
-.name{font-weight:500;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
-.meta{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
-.mark{position:absolute;left:0;top:0;z-index:2147483645;pointer-events:none;border:3px solid var(--ac);border-radius:8px;box-shadow:0 0 0 2px #0008,0 0 0 9999px #0006}
-.i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
-.i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
-.i small{white-space:nowrap}.i .d{white-space:normal}
-button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i small:empty{display:none}
-.i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
-button.i:hover,label.i:hover{background:var(--hov)}
-label.i{cursor:pointer;align-items:center}
-.n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}
-hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
-.bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
-.act{display:flex;gap:2px;padding-bottom:2px}.act button{flex:1;padding:5px 6px;border-radius:7px}.act button:hover{background:var(--hov)}
-input[type=checkbox]{accent-color:var(--ac);margin:0}
-input[type=number]{width:62px;border:1px solid var(--edge);border-radius:6px;background:#0004;padding:2px 5px}
-select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#23272e;padding:4px 6px}
-.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
-.toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
-@media(max-width:680px){.toasts{bottom:56px}}
-@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock>.cap{height:44px;border-radius:22px}.dock>.cap .go{width:auto;padding:0 16px 0 13px;border-radius:21px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
-@media(pointer:coarse) and (max-width:680px){.toasts{bottom:68px}}
-@media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
-@media print{.r{display:none}}
-[hidden]{display:none!important}`;
-
   // ── Segment indirme (HLS + DASH) ──
   async function decrypt(task, data, key, seq, referer) {
     if (!aes)
@@ -3471,6 +3159,30 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         out.push({ ...s, range: [i * step, Math.min(size, (i + 1) * step) - 1], time: s.time + (s.dur * i) / n, cont: i > 0, partial: true });
     }
     return out;
+  }
+
+  /**
+   * Videonun ilk karesinin akıştaki zamanı (saniye); HLS altyazıları bu saate göre yazılır.
+   * Okunamazsa 0 döner: altyazı yine de iner, yalnızca hizası yayının kendi saatine kalır.
+   */
+  async function probeStart(task, it, referer) {
+    try {
+      const list = it?.opts?.find((o) => o.url)?.url;
+      if (it?.type !== 'hls' || !list) return 0;
+      const seg = parseM3U8(await getText(list, { referer, signal: task.signal }), list).segs[0];
+      const part = async (x) => {
+        const d = (await request(x.url, { range: x.range, referer, signal: task.signal })).data;
+        return x.key ? decrypt(task, d, x.key, seg.seq, referer) : d;
+      };
+      const [init, data] = await Promise.all([seg.map ? part(seg.map) : null, part(seg)]);
+      const dem = makeDemuxer(sniff(init || data));
+      const got = [...(init ? dem.push(init) : []), ...dem.push(data), ...dem.flush()];
+      const starts = got.flatMap((b) => b.runs.map((r) => Math.min(...r.samples.slice(0, 32).map((s) => s.t + s.c)) / r.info.timescale));
+      return starts.length ? Math.min(...starts) : 0;
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return 0;
+    }
   }
 
   function keepKinds(batch, accept) {
@@ -3822,6 +3534,753 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     await sink.close(name, mimeOf(name.split('.').pop()));
   }
 
+  // Altyazı biçimlerini (WebVTT, SRT, TTML, MP4 içinde wvtt/stpp) ortak satırlara çevirir: { start, end, text }, saniye.
+
+  const TIME = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})/;
+  const seconds = (s) => {
+    const m = TIME.exec(s);
+    return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0') / 1000 : NaN;
+  };
+  const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' };
+  const decode = (s) =>
+    s.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, d, x, n) => {
+      const code = d ? +d : x ? parseInt(x, 16) : 0;
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : (ENTITIES[n] ?? all);
+    });
+  /** SRT'nin tanıdığı kalın, eğik ve altı çizili dışındaki etiketleri (konuşmacı, sınıf, zaman) atar. */
+  const plain = (s) =>
+    decode(s.replace(/<(\/?)([biu])(?:\.[^>]*)?>/gi, '<$1$2>').replace(/<(?!\/?[biu]>)\/?[a-z\d][^>]*>|<\/>/gi, '')).trim();
+
+  /** WebVTT ya da SRT. `map`: HLS parçasının saatini yayın saatine bağlayan başlık. */
+  function parseText(text) {
+    const cues = [];
+    let map = null;
+    for (const block of text
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n?/g, '\n')
+      .split(/\n[ \t]*\n/)) {
+      const lines = block.split('\n'),
+        head = /^X-TIMESTAMP-MAP=(.*)$/m.exec(block);
+      if (head && !map) {
+        const ts = /MPEGTS:(\d+)/.exec(head[1]),
+          local = /LOCAL:([\d:.]+)/.exec(head[1]);
+        if (ts) map = { mpegts: +ts[1], local: (local && seconds(local[1])) || 0 };
+      }
+      const at = lines.findIndex((l) => l.includes('-->'));
+      if (at < 0 || /^(NOTE|STYLE|REGION)\b/.test(lines[0])) continue;
+      const [a, b] = lines[at].split('-->'),
+        start = seconds(a),
+        end = seconds(b),
+        body = plain(lines.slice(at + 1).join('\n'));
+      if (end > start && body) cues.push({ start, end, text: body });
+    }
+    return { cues, map };
+  }
+
+  /** TTML / IMSC1 / DFXP */
+  function parseTTML(text) {
+    const root = parseXml(text.replace(/^\uFEFF/, '')).documentElement,
+      cues = [];
+    if (root?.localName !== 'tt') return cues;
+    const attr = (el, n) => [...el.attributes].find((a) => a.localName === n)?.value;
+    const [num, den] = (attr(root, 'frameRateMultiplier') || '1 1').split(/[\s:]+/).map(Number);
+    const fps = (+attr(root, 'frameRate') || 30) * (num / den || 1),
+      ticks = +attr(root, 'tickRate') || (attr(root, 'frameRate') ? fps * (+attr(root, 'subFrameRate') || 1) : 1);
+    const time = (s) => {
+      let m = /^(\d+):(\d+):(\d+(?:\.\d+)?)(?::(\d+(?:\.\d+)?))?$/.exec(s || '');
+      if (m) return +m[1] * 3600 + +m[2] * 60 + +m[3] + (+m[4] || 0) / fps;
+      m = /^(\d+(?:\.\d+)?)(h|ms|m|s|f|t)$/.exec(s || '');
+      return m ? +m[1] * { h: 3600, m: 60, s: 1, ms: 0.001, f: 1 / fps, t: 1 / ticks }[m[2]] : null;
+    };
+    /** Öğenin zaman aralığı; süreler üst öğenin başlangıcına görelidir. */
+    const span = (el, up) => {
+      const begin = time(attr(el, 'begin')),
+        end = time(attr(el, 'end')),
+        dur = time(attr(el, 'dur'));
+      const start = up.start + (begin ?? 0);
+      return {
+        start,
+        end: Math.min(up.end, end !== null ? up.start + end : dur !== null ? start + dur : Infinity),
+        own: begin !== null || end !== null || dur !== null,
+      };
+    };
+    const keep = (el) => el.getAttribute('xml:space') || (el.parentElement ? keep(el.parentElement) : '');
+    const read = (n, raw) => {
+      if (n.nodeType === 3 || n.nodeType === 4) return raw ? n.nodeValue : n.nodeValue.replace(/\s+/g, ' ');
+      if (n.localName === 'br') return '\n';
+      return n.nodeType === 1 && n.localName !== 'metadata' ? [...n.childNodes].map((c) => read(c, raw)).join('') : '';
+    };
+    const add = (el, t) => {
+      const body = read(el, keep(el) === 'preserve')
+        .replace(/[ \t]*\n[ \t]*/g, '\n')
+        .trim();
+      if (body && t.end > t.start && t.end < Infinity) cues.push({ start: t.start, end: t.end, text: body });
+    };
+    const walk = (el, up) => {
+      const t = span(el, up);
+      if (el.localName === 'p' || el.localName === 'span') {
+        const kids = [...el.children].filter((c) => c.localName === 'span');
+        // Zamanı iç öğelerde yazan dosyalarda her iç öğe ayrı satırdır.
+        if (kids.some((c) => span(c, t).own)) kids.forEach((c) => walk(c, t));
+        else add(el, t);
+      } else for (const c of el.children) if (/^(body|div|p)$/.test(c.localName)) walk(c, t);
+    };
+    walk(root, { start: 0, end: Infinity });
+    return cues;
+  }
+
+  const isTTML = (s) => /<(?:\w+:)?tt[\s>]/.test(s.slice(0, 3000));
+  const isSubtitle = (s) =>
+    /^\uFEFF?\s*(WEBVTT|\d+[ \t]*\r?\n\s*\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}\s*-->)/.test(s.slice(0, 300)) || isTTML(s);
+  /** Oynatıcının küçük resim listesi de WebVTT'dir; altyazı değildir. */
+  const isThumbs = (cues) => cues.length > 0 && cues.slice(0, 5).every((c) => /^\S+\.(jpe?g|png|webp|avif|gif)\S*$/i.test(c.text));
+
+  /** Eski dosyalar UTF-8 olmayabilir; geçersizse dilin yaygın Windows kodlaması denenir. */
+  function decodeText(u8, lang = '') {
+    if ((u8[0] === 0xff && u8[1] === 0xfe) || (u8[0] === 0xfe && u8[1] === 0xff))
+      return new TextDecoder(u8[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(u8);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(u8);
+    } catch {
+      const l = lang.slice(0, 2).toLowerCase();
+      const page =
+        { tr: 1254, az: 1254, ru: 1251, uk: 1251, bg: 1251, el: 1253, he: 1255, ar: 1256, fa: 1256, pl: 1250, cs: 1250, hu: 1250 }[l] || 1252;
+      return new TextDecoder(`windows-${page}`).decode(u8);
+    }
+  }
+
+  /** Parçaları sırayla okuyup satır üretir; MP4 başlığını parçalar arasında hatırlar. */
+  class CueReader {
+    constructor(lang) {
+      this.lang = lang;
+      this.dem = null;
+    }
+    /** @returns {{ cues: { start: number, end: number, text: string }[], map: { mpegts: number, local: number } | null }} */
+    read(data, init) {
+      if (init || /^(ftyp|styp|moof|moov|sidx|emsg|free|prft)$/.test(tag4(data, 4))) return { cues: this.mp4(data, init), map: null };
+      const text = decodeText(data, this.lang);
+      return isTTML(text) ? { cues: parseTTML(text), map: null } : parseText(text);
+    }
+    mp4(data, init) {
+      if (!this.dem || init !== this.init) {
+        this.dem = new Mp4Demuxer({ text: 'text', subt: 'text', sbtl: 'text' });
+        this.init = init;
+        if (init) this.dem.push(init);
+      }
+      const cues = [],
+        utf8 = new TextDecoder();
+      for (const { data: d, runs } of this.dem.push(data))
+        for (const { info, samples } of runs)
+          for (const s of samples) {
+            const b = d.subarray(s.o, s.o + s.s);
+            if (tag4(info.entries[s.e] || info.entries[0], 4) === 'stpp') {
+              cues.push(...parseTTML(utf8.decode(b))); // satır zamanları örneğe değil, ize görelidir
+              continue;
+            }
+            const start = (s.t + s.c) / info.timescale;
+            for (const x of boxes(b))
+              if (x.type === 'vttc')
+                for (const y of boxes(b, x.from, x.to))
+                  if (y.type === 'payl') {
+                    const text = plain(utf8.decode(b.subarray(y.from, y.to)));
+                    if (text) cues.push({ start, end: start + s.d / info.timescale, text });
+                  }
+          }
+      return cues;
+    }
+  }
+
+  /** Parça sınırında bölünen ya da iki parçada da yinelenen satırları birleştirir. */
+  function joinCues(cues) {
+    const out = [],
+      last = new Map();
+    for (const c of [...cues].sort((a, b) => a.start - b.start || a.end - b.end)) {
+      const p = last.get(c.text);
+      if (p && c.start <= p.end + 0.002) {
+        p.end = Math.max(p.end, c.end);
+        continue;
+      }
+      const x = { ...c };
+      last.set(c.text, x);
+      out.push(x);
+    }
+    return out;
+  }
+  function toSrt(cues) {
+    const t = (s) => {
+      const ms = Math.round(s * 1000),
+        p = (n, w = 2) => String(Math.floor(n)).padStart(w, '0');
+      return `${p(ms / 3600000)}:${p((ms / 60000) % 60)}:${p((ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+    };
+    return cues
+      .filter((c) => c.end > 0)
+      .map((c, i) => `${i + 1}\n${t(Math.max(0, c.start))} --> ${t(c.end)}\n${c.text.replace(/\n\s*\n+/g, '\n')}\n`)
+      .join('\n');
+  }
+  /** 90 kHz'lik yayın saati 33 bitte başa döner; farkı en yakın tura indirger. */
+  const wrapTicks = (n) => {
+    const turn = 2 ** 33;
+    return n - Math.round(n / turn) * turn;
+  };
+
+  /**
+   * Altyazı kaydı: { key, lang, name, forced, url | segs | text, hls }
+   * Üç kaynaktan gelir: yayın listesi (HLS/DASH), `<track>` etiketi ve oynatıcının yüklediği dosyalar.
+   */
+  const SUB_EXT = /^(vtt|srt|ttml|dfxp)$/;
+  const NOT_SUBS = /thumb|sprite|storyboard|chapter|preview/i;
+
+  // ── Adları ──
+  const languageIn = (code, locale) => {
+    try {
+      return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || '';
+    } catch {
+      return '';
+    }
+  };
+  const langName = (code) => {
+    const ui = L('tr', 'en'),
+      n = languageIn(code, ui);
+    return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
+  };
+  /** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
+  function langOf(url) {
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return '';
+    }
+    for (const k of ['lang', 'language', 'srclang', 'hl', 'locale']) {
+      const v = u.searchParams.get(k);
+      if (v && langName(v)) return v;
+    }
+    const m = /(?:^|[._\-\s/])([a-z]{2,3}(?:[-_][A-Z]{2}|-[A-Z][a-z]{3})?)$/.exec(decodeName(u.pathname).replace(/\.[^.]+$/, ''));
+    const code = m?.[1].replace('_', '-');
+    return code && langName(code) ? code : '';
+  }
+  const decodeName = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const subLabel = (s) => {
+    const n = langName(s.lang),
+      name = (s.name || '').trim();
+    // Ad yalnızca dili yineliyorsa ("English", "en") dili arayüzün dilinde yaz; "English (CC)" gibi adlar kalsın.
+    const same = [s.lang, languageIn(s.lang, 'en'), languageIn(s.lang, s.lang)].some((x) => x && x.toLowerCase() === name.toLowerCase());
+    const full = (name && !(n && same) ? name : n) || s.lang || L('Altyazı', 'Subtitle');
+    return full + (s.forced && !/forced|zorunlu/i.test(full) ? L(' (zorunlu)', ' (forced)') : '');
+  };
+
+  // ── Oynatıcının yüklediği ya da sayfanın ayarlarında geçen dosyalar ──
+  const found = new Map();
+  /** İçeriği okununca altyazı olmadığı anlaşılan adresler: küçük resim listeleri ve yayın parçaları */
+  const rejected = new Set();
+  const pageOf = () => location.href.split('#')[0];
+  function addSub(x) {
+    if (!isHttp(x.url) || NOT_SUBS.test(x.url.split(/[?#]/)[0].split('/').pop())) return;
+    const key = x.url.split('#')[0],
+      old = found.get(key);
+    if (x.text?.includes('\uFFFD')) x = { ...x, text: '' }; // UTF-8 değilmiş; indirirken doğru kodlamayla okunur
+    if (rejected.has(key)) return;
+    if (old) {
+      old.text ||= x.text;
+      old.name ||= x.name;
+      old.lang ||= x.lang;
+      old.page = pageOf();
+      return;
+    }
+    if (found.size > 300) found.delete(found.keys().next().value);
+    found.set(key, { name: '', forced: false, page: pageOf(), ...x, key, lang: x.lang || langOf(x.url) });
+    view.changed();
+  }
+  /** Yüklenen gövde altyazıysa kaydeder. */
+  function sniffSub(url, text) {
+    if (!isSubtitle(text)) return false;
+    if (/<(?:\w+:)?tt[\s>]/.test(text.slice(0, 3000))) addSub({ url, text });
+    else {
+      const { cues, map } = parseText(text);
+      // Zaman eşlemesi olan dosya, HLS parçasıdır.
+      if (map || isThumbs(cues)) {
+        if (rejected.size > 1000) rejected.clear();
+        rejected.add(url.split('#')[0]);
+        found.delete(url.split('#')[0]);
+      } else if (cues.length) addSub({ url, text });
+    }
+    return true;
+  }
+  const SUB_RE = /["']([^"'\s<>\\]{1,2000}\.(?:vtt|srt|ttml|dfxp)(?:\?[^"'\s<>\\]*)?)["']/gi;
+  /** JSON yanıtında ya da sayfa betiğindeki altyazı adresleri; dil ve ad, aynı nesnenin öbür alanlarından okunur. */
+  function scanSubs(flat) {
+    if (!/\.(vtt|srt|ttml|dfxp)/i.test(flat)) return;
+    let n = 0;
+    for (const m of flat.matchAll(SUB_RE)) {
+      if (++n > 60) break;
+      const from = Math.max(flat.lastIndexOf('{', m.index), m.index - 400),
+        to = flat.indexOf('}', m.index);
+      const inside = flat.lastIndexOf('}', m.index) < from; // adres bir nesnenin içinde mi?
+      const near = inside ? flat.slice(from, to < 0 ? m.index + 400 : Math.min(to, m.index + 400)) : '';
+      const field = (k) => new RegExp(`["']?\\b(?:${k})["']?\\s*:\\s*["']([^"']{1,60})["']`, 'i').exec(near)?.[1] || '';
+      if (/thumbnail|chapter|metadata/i.test(field('kind'))) continue;
+      const text = (s) => s.replace(/\\u([\da-f]{4})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
+      const lang = field('srclang|language|lang|languageCode|locale');
+      addSub({ url: absUrl(m[1]), name: text(field('label|name|title')), lang: langName(lang) ? lang : '' });
+    }
+  }
+  /** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
+  function files() {
+    const all = [...found.values()].filter((s) => s.page === pageOf()),
+      count = new Map(),
+      shape = (s) => s.key.split('?')[0].replace(/\d+/g, '#');
+    for (const s of all) count.set(shape(s), (count.get(shape(s)) || 0) + 1);
+    return all.filter((s) => s.name || s.lang || count.get(shape(s)) < 3);
+  }
+
+  const trackSubs = (v) =>
+    [...(v?.querySelectorAll('track') || [])]
+      .filter((t) => /^(subtitles|captions)$/.test(t.kind) && /^(https?|blob|data):/.test(t.src) && t.src !== 'data:,WEBVTT') // hls.js'in boş izi
+      .map((t) => ({ key: t.src, url: t.src, lang: t.srclang, name: t.label, forced: false }));
+
+  /**
+   * Videonun altyazıları. `sure`: bu videoya ait olduğu kesin; `maybe`: sayfada birden çok video olduğundan kesin değil.
+   * @param {any} it
+   * @param {HTMLVideoElement} v
+   * @param {boolean} alone Sayfadaki tek video mu?
+   */
+  function subsFor(it, v, alone) {
+    if (it?.drm || it?.live || (v && v.duration === Infinity)) return { sure: [], maybe: [] };
+    const own = [...(it?.subs || []), ...trackSubs(v)],
+      keys = new Set(own.map((s) => s.key));
+    // Listede altyazı varsa ağda görülen dosyalar çoğunlukla onun parçalarıdır.
+    const rest = it?.subs?.length ? [] : files().filter((s) => !keys.has(s.key));
+    const mine = (navigator.languages || []).map((l) => l.slice(0, 2).toLowerCase());
+    const rank = (s) => {
+      const i = mine.indexOf((s.lang || '').slice(0, 2).toLowerCase());
+      return i < 0 ? 99 : i;
+    };
+    const sort = (list) => {
+      const seen = new Set();
+      return list.filter((s) => !seen.has(s.key) && seen.add(s.key)).sort((a, b) => rank(a) - rank(b));
+    };
+    return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
+  }
+
+  // ── İndirme ──
+  /** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */
+  async function downloadSub(task, sub, sink, name, referer, it) {
+    const reader = new CueReader(sub.lang),
+      cues = [];
+    let segs = [{ url: sub.url, time: 0 }];
+    if (sub.segs) segs = sub.segs;
+    else if (sub.hls) {
+      const pl = parseM3U8(await getText(sub.url, { referer, signal: task.signal }), sub.url);
+      segs = pl.segs;
+    }
+    if (!segs.length) throw new Error(L('Listede indirilecek parça yok', 'The playlist has no segments to download'));
+    task.total = segs.length;
+    const maps = new Map();
+    const part = async (x, seg, optional) => {
+      const d = await task.get(x.url, { range: x.range, referer, optional });
+      return d && x.key ? decrypt(task, d, x.key, seg.seq, referer) : d;
+    };
+    const load = async (seg) => {
+      if (sub.text) return { data: new TextEncoder().encode(sub.text) };
+      if (/^(blob|data):/.test(seg.url)) return { data: new Uint8Array(await (await nativeFetch(seg.url)).arrayBuffer()) };
+      const id = seg.map && `${seg.map.url}|${seg.map.range}`;
+      if (id && !maps.has(id)) maps.set(id, part(seg.map, seg, false));
+      // Altyazı listeleri videodan uzun olabilir; sondaki eksik parça hata değildir.
+      const [init, data] = await Promise.all([id ? maps.get(id) : null, part(seg, seg, segs.length > 1)]);
+      return { init, data };
+    };
+    let zero = null,
+      missing = 0;
+    await pool(task, segs, load, async (seg, { init, data }) => {
+      task.done++;
+      if (!data) {
+        missing++;
+        return;
+      }
+      if (missing)
+        task.warn = L(
+          'Altyazının bazı parçaları sunucuda bulunamadı; eksik satırlar olabilir.',
+          'Some parts of the subtitle were missing on the server, so lines may be missing.',
+        );
+      const got = reader.read(data, init);
+      let off = seg.off || 0;
+      const mp4 = sub.hls && !!init;
+      if (got.cues.length && (got.map || mp4)) {
+        // HLS'te bu saatler videonun saatidir; kaydedilen dosya ise videonun ilk karesinden başlar.
+        zero ??= await probeStart(task, it, referer);
+        off = got.map ? wrapTicks(got.map.mpegts - zero * 90000) / 90000 - got.map.local : -zero;
+      }
+      for (const c of got.cues) cues.push({ start: c.start + off, end: c.end + off, text: c.text });
+    });
+    const list = joinCues(cues);
+    if (!list.length)
+      throw new Error(
+        missing === segs.length
+          ? L('Altyazı dosyası sunucuda bulunamadı', 'The subtitle file wasn’t found on the server')
+          : L('Altyazı boş ya da biçimi tanınmıyor', 'The subtitle is empty or its format isn’t recognized'),
+      );
+    await sink.write(new TextEncoder().encode(toSrt(list)));
+    await sink.close(name, mimeOf('srt'));
+  }
+  const isSubUrl = (url) => SUB_EXT.test(extOf(url));
+
+  const MAX_TEXT = 6e6;
+  const mseActive = () => mseList.some((c) => c.buffers.length);
+  const LINK_RE = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^\s"'<>\\]*)?(?=["'\s<>\\]|$)/gi;
+  function scanText(text) {
+    if (text.length > MAX_TEXT || !/\.(m3u8|mpd|mp4|webm|m4v|mov|vtt|srt|ttml|dfxp)/i.test(text)) return;
+    const flat = text
+      .replace(/\\u002f/gi, '/')
+      .replace(/\\\//g, '/')
+      .replace(/\\u0026/gi, '&')
+      .replace(/&amp;/g, '&');
+    scanSubs(flat);
+    let n = 0;
+    for (const m of flat.matchAll(LINK_RE)) {
+      if (++n > 40) break;
+      const t = typeOf(m[0]);
+      if (t) addItem({ type: t, url: m[0], maybe: true });
+    }
+  }
+  function sniffBody(url, text) {
+    const head = text.slice(0, 500);
+    if (/^\s*#EXTM3U/.test(head)) addItem({ type: 'hls', url, text });
+    else if (/<MPD[\s>]/.test(head) || (/^\s*<\?xml/.test(head) && /<MPD[\s>]/.test(text.slice(0, 3000))))
+      addItem({ type: 'dash', url, text });
+    else if (/^\s*[[{]/.test(head)) scanText(text);
+    else sniffSub(url, text);
+  }
+  const TEXTY = /mpegurl|dash\+xml|json|vtt|subrip|ttml|text\/(plain|xml)|application\/(xml|octet-stream)|^$/i;
+  function noteMedia(url, ctype, status) {
+    const t = typeOf(url, ctype);
+    if (t === 'direct' && (mseActive() || status === 404)) return; // MSE oynatıcısının parçaları
+    if (t === 'direct') addItem({ type: t, url });
+  }
+  function hookNetwork() {
+    wrap(W, 'fetch', (f, self, args) => {
+      const p = Reflect.apply(f, self, args);
+      p.then((r) => {
+        const ct = r.headers.get('content-type') || '',
+          url = r.url || absUrl(String(args[0]?.url || args[0]));
+        if (!r.ok || !url) return;
+        const t = typeOf(url, ct),
+          len = +r.headers.get('content-length') || 0;
+        // Uzunluğu bildirilmeyen akış (sohbet, günlük) sonsuz sürebilir: sınıra gelince bırak.
+        if (t === 'hls' || t === 'dash' || ((/json|text\/plain|xml|vtt|subrip/i.test(ct) || isSubUrl(url)) && len < MAX_TEXT))
+          readText(r.clone(), MAX_TEXT)
+            .then((x) => {
+              if (x) sniffBody(url, x);
+            })
+            .catch(() => {});
+        else noteMedia(url, ct, r.status);
+      }).catch(() => {});
+      return p;
+    });
+    const XP = W.XMLHttpRequest?.prototype;
+    const opened = new WeakMap(); // XHR → son açılan adres; aynı nesne defalarca açılabilir
+    const onLoad = ({ target: x }) => {
+      try {
+        const url = x.responseURL || absUrl(opened.get(x)),
+          ct = x.getResponseHeader('content-type') || '',
+          kind = x.responseType;
+        if (x.status >= 400 || !url) return;
+        if (+x.getResponseHeader('content-length') > MAX_TEXT) {
+          noteMedia(url, ct, x.status);
+          return;
+        }
+        if (kind === '' || kind === 'text') {
+          if (TEXTY.test(ct) || typeOf(url, ct) || isSubUrl(url)) sniffBody(url, x.responseText);
+        } else if (kind === 'json') {
+          if (x.response) scanText(JSON.stringify(x.response));
+        } else if (kind === 'arraybuffer' && x.response) {
+          const head = new Uint8Array(x.response, 0, Math.min(400, x.response.byteLength));
+          if (/^(#EXT|WEBV)$/.test(tag4(head, 0)) || typeOf(url, ct) === 'dash' || isSubUrl(url))
+            sniffBody(url, new TextDecoder().decode(x.response));
+          else noteMedia(url, ct, x.status);
+        } else noteMedia(url, ct, x.status);
+      } catch {
+        /* yoksay */
+      }
+    };
+    wrap(XP, 'open', (f, self, args) => {
+      const out = Reflect.apply(f, self, args);
+      try {
+        if (!opened.has(self)) self.addEventListener('load', onLoad);
+        opened.set(self, String(args[1]));
+      } catch {
+        /* yoksay */
+      }
+      return out;
+    });
+    try {
+      new PerformanceObserver((l) => {
+        for (const e of /** @type {PerformanceResourceTiming[]} */ (l.getEntries())) {
+          const t = typeOf(e.name);
+          if (t === 'hls' || t === 'dash') addItem({ type: t, url: e.name });
+          else if (t === 'direct' && (e.initiatorType === 'video' || e.initiatorType === 'audio' || !mseActive()))
+            noteMedia(e.name, '', e.responseStatus);
+        }
+      }).observe({ type: 'resource', buffered: true });
+    } catch {
+      /* desteklenmiyor */
+    }
+  }
+
+  // ── DOM taraması ──
+  const recordItems = new WeakMap();
+  function scanDom() {
+    for (const v of media()) {
+      for (const u of [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map((s) => s.src)]) {
+        if (isHttp(u)) addItem({ type: typeOf(u) || 'direct', url: u, el: new WeakRef(v) });
+        else if (blobUrls.has(u) && !items.has(u)) {
+          items.set(u, {
+            key: u,
+            type: 'blob',
+            blob: blobUrls.get(u).blob,
+            state: 'ok',
+            title: document.title,
+            at: Date.now(),
+            size: blobUrls.get(u).blob.size,
+          });
+          view.changed();
+        }
+      }
+      const opaque = v.srcObject || (/^blob:/.test(v.currentSrc) && !blobUrls.has(v.currentSrc));
+      if (opaque && v.localName === 'video' && v.readyState >= 2 && !recordItems.has(v) && !mseList.some((c) => c.bytes && c.video() === v)) {
+        recordItems.set(v, { key: `rec:${nextId()}`, type: 'record', el: v, state: 'ok' });
+        view.changed();
+      }
+    }
+  }
+  /** Yalnızca panelde gösterilen olası adresler; pahalı olduğu için sadece panel açılırken aranır. */
+  function scanLinks() {
+    for (const m of /** @type {NodeListOf<HTMLMetaElement>} */ (
+      document.querySelectorAll('meta[property^="og:video"],meta[name="twitter:player:stream"]')
+    )) {
+      const url = absUrl(m.content),
+        t = typeOf(url);
+      if (t) addItem({ type: t, url, maybe: true });
+    }
+    for (const a of /** @type {NodeListOf<HTMLAnchorElement>} */ (document.querySelectorAll('a[href]'))) {
+      const t = typeOf(a.href);
+      if (t) addItem({ type: t, url: a.href, title: a.textContent.trim().slice(0, 200) || document.title, page: '', maybe: true });
+    }
+    for (const s of document.querySelectorAll('script:not([src])')) scanText(s.textContent);
+  }
+  /** Oynatıcı ayarlarındaki altyazılar; menü açılınca aranır. */
+  function scanScripts() {
+    for (const s of document.querySelectorAll('script:not([src])'))
+      if (s.textContent.length < 3e6) scanSubs(s.textContent.replace(/\\\//g, '/'));
+  }
+  let scanTimer = 0;
+  function scheduleScan() {
+    if (!scanTimer)
+      scanTimer = setTimeout(() => {
+        scanTimer = 0;
+        scanDom();
+      }, 600);
+  }
+
+  // innerHTML kullanılmaz: Trusted Types uygulayan sitelerde (ör. YouTube) hata verir.
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k.startsWith('aria-') || k === 'role' || !(k in el)) el.setAttribute(k, v);
+      else el[k] = v;
+    }
+    el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false && x !== ''));
+    return el;
+  }
+  const svgEl = (tag, attrs, ...kids) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    e.append(...kids);
+    return e;
+  };
+  const ICONS = {
+    down: [['M12 3.5v11', 'M7.5 10.2 12 14.7l4.5-4.5'], ['M4.5 15.5v1.8a3.2 3.2 0 0 0 3.2 3.2h8.6a3.2 3.2 0 0 0 3.2-3.2v-1.8']],
+    ok: [[], ['M5 12.8l4.6 4.6L19.2 7.4']],
+    bad: [[], ['M12 5.5v8.2', 'M12 18.2v.01']],
+    stop: [[], ['M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z']],
+    rec: [[], ['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', 'M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6z']],
+    play: [[], ['M8.5 6.2v11.6a.6.6 0 0 0 .9.5l9-5.8a.6.6 0 0 0 0-1l-9-5.8a.6.6 0 0 0-.9.5z']],
+    chev: [[], ['M6 9.5l6 6 6-6']],
+  };
+  /** Videonun gerçek çözünürlüğü; henüz yüklenmediyse boş. */
+  const resOf = (v) => (v?.videoHeight ? `${v.videoHeight}p` : '');
+  const icon = (name) =>
+    svgEl(
+      'svg',
+      { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
+      svgEl('g', { class: 'a' }, ...ICONS[name][0].map((d) => svgEl('path', { d }))),
+      ...ICONS[name][1].map((d) => svgEl('path', { d })),
+    );
+  const RING = 2 * Math.PI * 13;
+  const ring = () =>
+    svgEl(
+      'svg',
+      { class: 'ring', viewBox: '0 0 30 28', 'aria-hidden': 'true' },
+      svgEl('circle', { cx: 15, cy: 14, r: 13 }),
+      svgEl('circle', { cx: 15, cy: 14, r: 13, 'stroke-dasharray': RING }),
+    );
+  const setRing = (el, p) => {
+    const c = el.querySelector('.ring circle:last-child');
+    if (c) c.setAttribute('stroke-dashoffset', RING * (1 - Math.min(1, Math.max(0.03, p))));
+  };
+
+  /** Öğeyi, sayfa ve iç kaydırma alanları kaysa da verilen konumda tutar (px sapma ölçülüp düzeltilir). */
+  function placeAt(el, x, y) {
+    const b = el.getBoundingClientRect();
+    const dx = x - b.left,
+      dy = y - b.top;
+    if (Math.abs(dx) > 0.5) el.style.left = `${(el._x = (el._x || 0) + dx)}px`;
+    if (Math.abs(dy) > 0.5) el.style.top = `${(el._y = (el._y || 0) + dy)}px`;
+  }
+  /** Videonun gerçekten görünen dikdörtgeni; iç kaydırma alanlarının dışında kalan kısım sayılmaz. */
+  function visibleRect(v) {
+    const r = v.getBoundingClientRect();
+    let l = Math.max(0, r.left),
+      t = Math.max(0, r.top),
+      R = Math.min(document.documentElement.clientWidth || innerWidth, r.right),
+      B = Math.min(innerHeight, r.bottom);
+    for (
+      let p = v.parentElement || v.getRootNode().host;
+      p && p !== document.body && p !== document.documentElement;
+      p = p.parentElement || p.getRootNode().host
+    ) {
+      if (getComputedStyle(p).overflow === 'visible') continue;
+      const c = p.getBoundingClientRect();
+      l = Math.max(l, c.left);
+      t = Math.max(t, c.top);
+      R = Math.min(R, c.right);
+      B = Math.min(B, c.bottom);
+    }
+    return { w: R - l, h: B - t, left: l, top: t };
+  }
+  const parentOf = (n) => n.parentElement || n.getRootNode().host;
+  /** Noktada videoyu örten sabit/yapışkan sayfa öğesinin (başlık çubuğu, açılır pencere) alt kenarı; örten yoksa null. Oynatıcının kendi katmanları sayılmaz. */
+  function coverBottom(v, x, y, own) {
+    const hit = document.elementsFromPoint(x, y).find((n) => n !== own);
+    if (!hit) return null;
+    const line = new Set();
+    for (let p = v; p; p = parentOf(p)) line.add(p);
+    for (let p = hit; p && !line.has(p); p = parentOf(p))
+      if (/fixed|sticky/.test(getComputedStyle(p).position))
+        return Math.max(hit.getBoundingClientRect().bottom, p.getBoundingClientRect().bottom);
+    return null;
+  }
+  /** Küçültülmüş bir çerçevede (tasarım önizlemesi gibi) arayüzün ekranda normal boyda görünmesi için gereken büyütme. Farklı kökenden çerçevenin ölçeği okunamaz; orada 1 döner. */
+  function frameZoom() {
+    let s = 1;
+    try {
+      for (let w = W, f; (f = w.frameElement); w = w.parent) if (f.offsetWidth) s *= f.getBoundingClientRect().width / f.offsetWidth;
+    } catch {
+      /* farklı köken */
+    }
+    return s > 0 && s < 0.9 ? Math.min(5, 1 / s) : 1;
+  }
+  /**
+   * Adresi kopyalanan komutta tek bir değer olarak tutar. Windows'ta cmd tek tırnağı tanımaz, PowerShell çift
+   * tırnak içinde `$` ve ters tırnağı işler; ikisinde de zararsız olması için bu karakterler yüzdeyle kodlanır.
+   */
+  const shellQuote = (s, windows = /Windows/.test(navigator.userAgent)) =>
+    windows ? `"${s.replace(/["$`\s]/g, (c) => encodeURIComponent(c))}"` : `'${s.replace(/'/g, "'\\''")}'`;
+  const fileOf = (u) => {
+    try {
+      return decodeURIComponent(new URL(u).pathname.split('/').pop()) || new URL(u).hostname;
+    } catch {
+      return u;
+    }
+  };
+
+  const CSS = `
+:host{all:initial}
+*{box-sizing:border-box;margin:0}
+.r{--fg:#f4f6f8;--mut:#bac2cc;--line:#ffffff1f;--edge:#ffffff66;--hov:#ffffff1a;--ac:#5fe3b3;--err:#ff8f86;--glass:#14171cd9;font:12.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);color-scheme:dark}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+.menu:focus{outline:none}
+svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border:1px solid var(--line);box-shadow:0 4px 18px #0005}
+.pin{position:absolute;left:0;top:0;transform-origin:0 0;z-index:2147483646}
+.cap{display:flex;height:36px;border-radius:12px}
+.pin .cap{transition:background-color .15s}
+.pin.idle:not(:focus-within,.open) .cap{background:#14171cb8}
+.go{position:relative;display:grid;place-items:center;width:38px;border-radius:11px 0 0 11px}
+.more{display:grid;place-items:center;width:24px;border-radius:0 11px 11px 0;color:var(--mut)}
+.more svg{width:13px;height:13px;stroke-width:2.2;transition:transform .15s}
+.more[aria-expanded=true] svg{transform:rotate(180deg)}
+.go:hover,.more:hover{background:var(--hov);color:var(--fg)}
+.pin .go,.pin .more,.dock>.cap .go{transition:background-color .15s,color .15s}.pin .go:hover,.pin .more:hover,.dock>.cap .go:hover{background:#08090ce0}
+.pin .more{box-shadow:inset 1px 0 var(--line)}
+.pin .go>svg:first-child{transition:transform .15s}.pin .go:hover>svg:first-child{transform:scale(1.12)}
+.go .a{transition:transform .18s}.go:hover .a{transform:translateY(1.5px)}
+.go .ring{position:absolute;inset:3px 4px;width:30px;height:28px;stroke:var(--ac);stroke-width:2;transform:rotate(-90deg)}
+.go .ring circle:first-child{stroke:var(--line)}
+.go .ring circle:last-child{transition:stroke-dashoffset .3s}
+.busy>.cap .go>svg:first-child{width:14px;height:14px}
+.spin .ring{animation:s 1s linear infinite}
+.rec>.cap .go svg:first-child{stroke:var(--err)}.rec>.cap .go svg:first-child path:last-child{fill:var(--err)}
+.ok>.cap .go{color:var(--ac)}.bad>.cap .go{color:var(--err)}
+@keyframes s{to{transform:rotate(270deg)}}
+@media(prefers-reduced-motion:reduce){.dock.on>.cap svg path:last-child{animation:none!important}*{transition:none!important}.spin .ring{animation-duration:3s}}
+.menu{position:absolute;right:0;top:42px;width:212px;padding:5px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.menu.up{top:auto;bottom:42px}
+.dock{position:fixed;right:14px;bottom:14px;transform:scale(var(--k,1));transform-origin:100% 100%;z-index:2147483647}
+.dock>.cap{width:max-content;height:32px;margin-left:auto;border-radius:16px}
+.dock>.cap .go{display:flex;align-items:center;gap:6px;width:auto;padding:0 12px 0 9px;border-radius:15px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dock>.cap svg{width:16px;height:16px}.dock.down>.cap svg{color:var(--ac)}.dock.bad>.cap .go{color:var(--fg)}.dock.bad>.cap svg{color:var(--err)}
+.dock.on>.cap svg path:last-child{animation:b 1.6s ease-in-out infinite}
+@keyframes b{50%{opacity:.25}}
+.dock .menu{top:auto;bottom:42px;width:236px;max-height:min(300px,70vh)}
+.dock .menu.panel{width:min(318px,calc(100vw - 28px));max-height:min(420px,70vh);padding-top:0}
+.top{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0 -5px;padding:8px 8px 6px 13px;background:#1c2026}
+.top b{flex:1;font-weight:600}.top button{width:24px;height:24px;border-radius:7px;color:var(--mut)}.top button:hover{background:var(--hov);color:var(--fg)}
+.card{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:0 9px;align-items:center;padding:5px;border-radius:9px}
+.card:hover,.card.cur{background:var(--hov)}
+.card .sub{grid-column:1/-1;margin-top:4px}
+.card .cap{height:32px;box-shadow:none;border:0;background:none}
+.card .go{width:32px;border-radius:9px}.card .go .ring{inset:1px}
+.th{position:relative;width:96px;height:54px;border-radius:7px;overflow:hidden;background:#000;color:var(--mut)}
+.th canvas,.th img{width:100%;height:100%;object-fit:contain;display:block}
+.th svg{position:absolute;inset:0;margin:auto}
+.th i{position:absolute;right:3px;bottom:3px;padding:0 4px;border-radius:4px;background:#000c;color:#fff;font:600 10.5px/15px system-ui}
+.name{font-weight:500;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.meta{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+.mark{position:absolute;left:0;top:0;z-index:2147483645;pointer-events:none;border:3px solid var(--ac);border-radius:8px;box-shadow:0 0 0 2px #0008,0 0 0 9999px #0006}
+.i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
+.i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+.i small{white-space:nowrap}.i .d{white-space:normal}
+button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i small:empty{display:none}
+.i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
+button.i:hover,label.i:hover{background:var(--hov)}
+label.i{cursor:pointer;align-items:center}
+.n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}
+hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
+.bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+.act{display:flex;gap:2px;padding-bottom:2px}.act button{flex:1;padding:5px 6px;border-radius:7px}.act button:hover{background:var(--hov)}
+input[type=checkbox]{accent-color:var(--ac);margin:0}
+input[type=number]{width:62px;border:1px solid var(--edge);border-radius:6px;background:#0004;padding:2px 5px}
+select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#23272e;padding:4px 6px}
+.toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
+.toast{padding:8px 13px;border-radius:11px;width:max-content;max-width:min(340px,90vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.notice{display:flex;align-items:center;gap:8px;pointer-events:auto}.notice button{padding:4px 9px;border-radius:7px;color:var(--mut)}.notice button:hover{background:var(--hov);color:var(--fg)}.notice .primary{background:var(--ac);color:#10231c;font-weight:600}.notice .primary:hover{background:var(--ac);color:#10231c;filter:brightness(1.1)}
+@media(max-width:680px){.toasts{bottom:56px}}
+@media(pointer:coarse){.cap{height:44px}.go{width:46px}.more{width:38px}.menu{top:50px;width:236px}.menu.up,.dock .menu{bottom:50px}.dock>.cap{height:44px;border-radius:22px}.dock>.cap .go{width:auto;padding:0 16px 0 13px;border-radius:21px}.card .cap{height:44px}.card .go{width:40px}.i{padding:11px 9px}.act button{padding:10px 6px}.top button{width:40px;height:40px}}
+@media(pointer:coarse) and (max-width:680px){.toasts{bottom:68px}}
+@media(forced-colors:active){.glass,.card,.toast{border:1px solid CanvasText}}
+@media print{.r{display:none}}
+[hidden]{display:none!important}`;
+
   const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
   const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
   /** Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir. */
@@ -3925,8 +4384,19 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         ),
       );
     const o = it.opts[it.opt];
+    const listed = items.get(it.key);
+    if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
     return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
+  }
+  /** Altyazıyı videoyla aynı adla kaydeder: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
+  function downloadSubtitle(sub, it, el, all = [sub]) {
+    const h = it?.opts?.[it.lastOpt ?? it.opt]?.h,
+      lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
+    const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
+    const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
+    const name = `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+    return launch(name, settings.askWhere, (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it), el);
   }
   /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
   function recordCapture(cap, el = cap.video()) {
@@ -4020,8 +4490,22 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       const busy = [...items.values()].some((i) => !i.maybe && i.state === 'loading');
       const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
       const now = resOf(v);
+      const subs = subsFor(it, v, this.pageVideos().length < 2);
+      const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
+      const subRows = (list) =>
+        list.map((s) =>
+          this.row(
+            subLabel(s),
+            'SRT',
+            this.pick(() => downloadSubtitle(s, it, v, list)),
+          ),
+        );
+      if (this.view === 'subs') {
+        this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
+        return;
+      }
       if (this.view === 'more') {
-        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration)].join('|'), () => [
+        this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
           this.row(L('‹ Geri', '‹ Back'), '', go('main')),
           ...(it?.url ? this.links(it) : []),
           it &&
@@ -4046,6 +4530,11 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
             this.note(L(`Bu videoya ait olabilir: ${fileOf(i.url)}`, `Might belong to this video: ${fileOf(i.url)}`)),
             ...this.options(i, v),
           ]),
+          subs.maybe.length &&
+            this.note(
+              L('Sayfada bulunan altyazılar; başka videoya ait olabilir', 'Subtitles found on the page. May belong to another video'),
+            ),
+          ...subRows(subs.maybe),
           this.row(L('Ayarlar', 'Settings'), '›', go('set')),
         ]);
         this.refresh(el);
@@ -4054,7 +4543,9 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       const auds = it?.opts ? audiosFor(it) : [];
       this.fill(
         el,
-        ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration)].join('|'),
+        ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration), subSig(subs.sure)].join(
+          '|',
+        ),
         () => {
           const out = [];
           if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
@@ -4120,6 +4611,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
                 ),
               ),
             );
+          if (subs.sure.length) out.push(this.row(L('Altyazılar', 'Subtitles'), `${subs.sure.length} ›`, go('subs')));
           out.push(
             h('hr', {}),
             this.check(
@@ -4346,6 +4838,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       this.panelFor = this.panelFor === v ? null : v;
       this.menuFor = null;
       this.view = 'main';
+      if (this.panelFor) scanScripts();
       this.render();
     },
     /** Videonun o anki karesi. Tuval okunmadığı, yalnızca gösterildiği için başka kökenli videolarda da çalışır. */
@@ -4501,7 +4994,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         'div',
         { className: 'pin' },
         h('div', { className: 'cap glass' }, go, more),
-        h('div', { className: 'menu glass', hidden: true }),
+        h('div', { className: 'menu glass', hidden: true, tabIndex: -1 }),
       );
       p.go = go;
       p.more = more;
@@ -4522,6 +5015,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       this.view = 'main';
       if (this.menuFor) {
         scanDom();
+        scanScripts();
         this.resolveNew();
       }
       this.render();
@@ -4948,7 +5442,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         icon('down'),
         h('span', {}),
       );
-      this.dockMenu = h('div', { className: 'menu glass', hidden: true });
+      this.dockMenu = h('div', { className: 'menu glass', hidden: true, tabIndex: -1 });
       this.dock = h('div', { className: 'dock', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
       this.mark = h('div', { className: 'mark', hidden: true });
       // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
@@ -4963,13 +5457,6 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           if (ev === 'keydown' && e.key === 'Escape') this.escape();
           e.stopPropagation();
         });
-      document.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (e.target !== this.host) this.closeMenus();
-        },
-        true,
-      );
       document.documentElement.append(this.host);
       this.ready = true;
       this.offerUpdate();
@@ -4977,6 +5464,32 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         if (!this.host.isConnected) document.documentElement.append(this.host); // SPA'lar gövdeyi silebilir
         if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
       }, 500);
+    },
+    /**
+     * Menünün dışına tıklanınca kapatır. Tıklama her zaman görülmez: tarayıcının oynatma çubuğu onu sayfaya
+     * bildirmez, çerçeve sınırının ötesindeki tıklama da buraya gelmez. O durumlarda odağın gitmesi izlenir;
+     * menünün kendisi odaklanabildiğinden içindeki boşluğa tıklamak onu kapatmaz.
+     */
+    watchOutside() {
+      W.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (this.ready && e.target !== this.host) this.closeMenus();
+        },
+        true,
+      );
+      W.addEventListener(
+        'blur',
+        (e) => {
+          if (!this.ready || (e.target !== this.host && e.target !== W)) return;
+          setTimeout(() => {
+            const to = document.activeElement;
+            // Üst sayfada başka pencereye geçmek ve menünün yeniden çizilmesi (odak gövdeye düşer) menüyü kapatmaz.
+            if ((to && to !== this.host && to !== document.body) || (!IS_TOP && !document.hasFocus())) this.closeMenus();
+          });
+        },
+        true,
+      );
     },
     /** Açılır menüleri kapatır; panel, kullanıcı ✕ ile kapatana dek açık kalır. */
     closeMenus() {
@@ -5185,6 +5698,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     setInterval(() => releaseMemory(media()), 15000);
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     ui.keepHover();
+    ui.watchOutside();
     listenLeave(() => ui.leave());
     checkUpdate();
     document.addEventListener('visibilitychange', () => checkUpdate());

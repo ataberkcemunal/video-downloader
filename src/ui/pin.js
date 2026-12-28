@@ -5,7 +5,7 @@ import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
 import { askLeave } from '../frames.js';
 import { isLiveVideo, items, resolveItem } from '../items.js';
-import { scanDom } from '../scan.js';
+import { scanDom, scanScripts } from '../scan.js';
 import { coverBottom, frameZoom, h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
 
 /**
@@ -129,7 +129,7 @@ export const pin = {
       'div',
       { className: 'pin' },
       h('div', { className: 'cap glass' }, go, more),
-      h('div', { className: 'menu glass', hidden: true }),
+      h('div', { className: 'menu glass', hidden: true, tabIndex: -1 }),
     );
     p.go = go;
     p.more = more;
@@ -150,6 +150,7 @@ export const pin = {
     this.view = 'main';
     if (this.menuFor) {
       scanDom();
+      scanScripts();
       this.resolveNew();
     }
     this.render();

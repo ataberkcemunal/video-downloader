@@ -34,7 +34,7 @@ export class ByteQueue {
   }
 }
 
-function* boxes(b, from = 0, to = b.length) {
+export function* boxes(b, from = 0, to = b.length) {
   while (from + 8 <= to) {
     let size = rd32(b, from),
       hdr = 8;
@@ -53,7 +53,9 @@ const child = (b, p, type) => {
 };
 
 export class Mp4Demuxer {
-  constructor() {
+  /** @param {Record<string, string>} kinds Okunacak iz türleri: hdlr → tür */
+  constructor(kinds = { vide: 'video', soun: 'audio' }) {
+    this.kinds = kinds;
     this.q = new ByteQueue();
     this.tracks = new Map();
     this.next = {};
@@ -126,7 +128,7 @@ export class Mp4Demuxer {
         mdia = child(b, trak, 'mdia');
       const md = child(b, mdia, 'mdhd'),
         hd = child(b, mdia, 'hdlr');
-      const kind = { vide: 'video', soun: 'audio' }[tag4(b, hd.from + 8)];
+      const kind = this.kinds[tag4(b, hd.from + 8)];
       if (!kind || seen.has(kind)) continue;
       seen.add(kind);
       const v1 = b[tk.from] === 1,
@@ -136,7 +138,7 @@ export class Mp4Demuxer {
       const stsd = child(b, child(b, child(b, mdia, 'minf'), 'stbl'), 'stsd');
       const entries = [];
       for (const e of boxes(b, stsd.from + 8, stsd.to)) {
-        if (e.type === 'encv' || e.type === 'enca') throw new DrmError();
+        if (/^enc[vat]$/.test(e.type)) throw new DrmError();
         entries.push(b.slice(e.at, e.to));
       }
       let mediaTime = 0;

@@ -1,4 +1,4 @@
-import { IS_TOP, L } from '../core/env.js';
+import { IS_TOP, L, W } from '../core/env.js';
 import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { fmtSize, fmtTime } from '../core/util.js';
@@ -69,7 +69,7 @@ export const ui = {
       icon('down'),
       h('span', {}),
     );
-    this.dockMenu = h('div', { className: 'menu glass', hidden: true });
+    this.dockMenu = h('div', { className: 'menu glass', hidden: true, tabIndex: -1 });
     this.dock = h('div', { className: 'dock', hidden: true }, this.dockMenu, h('div', { className: 'cap glass' }, this.dockGo));
     this.mark = h('div', { className: 'mark', hidden: true });
     // Canlı bölge baştan durmalı; sonradan eklenen bölgeyi ekran okuyucular duyurmaz.
@@ -84,13 +84,6 @@ export const ui = {
         if (ev === 'keydown' && e.key === 'Escape') this.escape();
         e.stopPropagation();
       });
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (e.target !== this.host) this.closeMenus();
-      },
-      true,
-    );
     document.documentElement.append(this.host);
     this.ready = true;
     this.offerUpdate();
@@ -98,6 +91,32 @@ export const ui = {
       if (!this.host.isConnected) document.documentElement.append(this.host); // SPA'lar gövdeyi silebilir
       if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
     }, 500);
+  },
+  /**
+   * Menünün dışına tıklanınca kapatır. Tıklama her zaman görülmez: tarayıcının oynatma çubuğu onu sayfaya
+   * bildirmez, çerçeve sınırının ötesindeki tıklama da buraya gelmez. O durumlarda odağın gitmesi izlenir;
+   * menünün kendisi odaklanabildiğinden içindeki boşluğa tıklamak onu kapatmaz.
+   */
+  watchOutside() {
+    W.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.ready && e.target !== this.host) this.closeMenus();
+      },
+      true,
+    );
+    W.addEventListener(
+      'blur',
+      (e) => {
+        if (!this.ready || (e.target !== this.host && e.target !== W)) return;
+        setTimeout(() => {
+          const to = document.activeElement;
+          // Üst sayfada başka pencereye geçmek ve menünün yeniden çizilmesi (odak gövdeye düşer) menüyü kapatmaz.
+          if ((to && to !== this.host && to !== document.body) || (!IS_TOP && !document.hasFocus())) this.closeMenus();
+        });
+      },
+      true,
+    );
   },
   /** Açılır menüleri kapatır; panel, kullanıcı ✕ ile kapatana dek açık kalır. */
   closeMenus() {

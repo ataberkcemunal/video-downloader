@@ -15,7 +15,7 @@ import { tsStart } from './media/ts.js';
 import { settings } from './settings.js';
 
 // ── Segment indirme (HLS + DASH) ──
-async function decrypt(task, data, key, seq, referer) {
+export async function decrypt(task, data, key, seq, referer) {
   if (!aes)
     throw new Error(L('Şifreli akış yalnızca HTTPS sayfalarda çözülebilir', 'Encrypted streams can only be decoded on HTTPS pages'));
   const keys = (task.keys ||= new Map());
@@ -60,6 +60,30 @@ async function expandWhole(task, segs, referer) {
       out.push({ ...s, range: [i * step, Math.min(size, (i + 1) * step) - 1], time: s.time + (s.dur * i) / n, cont: i > 0, partial: true });
   }
   return out;
+}
+
+/**
+ * Videonun ilk karesinin akıştaki zamanı (saniye); HLS altyazıları bu saate göre yazılır.
+ * Okunamazsa 0 döner: altyazı yine de iner, yalnızca hizası yayının kendi saatine kalır.
+ */
+export async function probeStart(task, it, referer) {
+  try {
+    const list = it?.opts?.find((o) => o.url)?.url;
+    if (it?.type !== 'hls' || !list) return 0;
+    const seg = parseM3U8(await getText(list, { referer, signal: task.signal }), list).segs[0];
+    const part = async (x) => {
+      const d = (await request(x.url, { range: x.range, referer, signal: task.signal })).data;
+      return x.key ? decrypt(task, d, x.key, seg.seq, referer) : d;
+    };
+    const [init, data] = await Promise.all([seg.map ? part(seg.map) : null, part(seg)]);
+    const dem = makeDemuxer(sniff(init || data));
+    const got = [...(init ? dem.push(init) : []), ...dem.push(data), ...dem.flush()];
+    const starts = got.flatMap((b) => b.runs.map((r) => Math.min(...r.samples.slice(0, 32).map((s) => s.t + s.c)) / r.info.timescale));
+    return starts.length ? Math.min(...starts) : 0;
+  } catch (e) {
+    if (e instanceof AbortedError) throw e;
+    return 0;
+  }
 }
 
 function keepKinds(batch, accept) {

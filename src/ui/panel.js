@@ -43,7 +43,7 @@ export const panel = {
       );
     this.top.firstChild.textContent = vids.length
       ? L(`${vids.length} video`, `${vids.length} ${vids.length === 1 ? 'video' : 'videos'}`)
-      : L('Video Yakalayıcı', 'Video Downloader');
+      : 'Video Downloader';
     const cards = vids.map((v) => this.card(v));
     this.updateEl ||= h('div', {});
     this.fill(this.updateEl, `u${newVersion()}`, () => [this.updateRow()]);

@@ -5,7 +5,7 @@ import { parseAst } from 'rollup/parseAst';
 const file = process.argv[2] || new URL('../src/video-yakalayici.user.js', import.meta.url);
 const bad = [];
 const check = (text) => {
-  if (/[çğıöşüÇĞİÖŞÜ]/.test(text) && text !== '[Video Yakalayıcı]') bad.push(text);
+  if (/[çğıöşüÇĞİÖŞÜ]/.test(text)) bad.push(text);
 };
 function walk(n) {
   if (Array.isArray(n)) return n.forEach(walk);

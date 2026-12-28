@@ -3,17 +3,19 @@ import { tag4 } from './core/bytes.js';
 import { W } from './core/env.js';
 import { absUrl, readText, wrap } from './core/util.js';
 import { addItem, typeOf } from './items.js';
+import { isSubUrl, scanSubs, sniffSub } from './subtitles.js';
 
 const MAX_TEXT = 6e6;
 const mseActive = () => mseList.some((c) => c.buffers.length);
 const LINK_RE = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:\?[^\s"'<>\\]*)?(?=["'\s<>\\]|$)/gi;
 export function scanText(text) {
-  if (text.length > MAX_TEXT || !/\.(m3u8|mpd|mp4|webm|m4v|mov)/i.test(text)) return;
+  if (text.length > MAX_TEXT || !/\.(m3u8|mpd|mp4|webm|m4v|mov|vtt|srt|ttml|dfxp)/i.test(text)) return;
   const flat = text
     .replace(/\\u002f/gi, '/')
     .replace(/\\\//g, '/')
     .replace(/\\u0026/gi, '&')
     .replace(/&amp;/g, '&');
+  scanSubs(flat);
   let n = 0;
   for (const m of flat.matchAll(LINK_RE)) {
     if (++n > 40) break;
@@ -27,8 +29,9 @@ function sniffBody(url, text) {
   else if (/<MPD[\s>]/.test(head) || (/^\s*<\?xml/.test(head) && /<MPD[\s>]/.test(text.slice(0, 3000))))
     addItem({ type: 'dash', url, text });
   else if (/^\s*[[{]/.test(head)) scanText(text);
+  else sniffSub(url, text);
 }
-const TEXTY = /mpegurl|dash\+xml|json|text\/(plain|xml)|application\/(xml|octet-stream)|^$/i;
+const TEXTY = /mpegurl|dash\+xml|json|vtt|subrip|ttml|text\/(plain|xml)|application\/(xml|octet-stream)|^$/i;
 export function noteMedia(url, ctype, status) {
   const t = typeOf(url, ctype);
   if (t === 'direct' && (mseActive() || status === 404)) return; // MSE oynatıcısının parçaları
@@ -44,7 +47,7 @@ export function hookNetwork() {
       const t = typeOf(url, ct),
         len = +r.headers.get('content-length') || 0;
       // Uzunluğu bildirilmeyen akış (sohbet, günlük) sonsuz sürebilir: sınıra gelince bırak.
-      if (t === 'hls' || t === 'dash' || (/json|text\/plain|xml/i.test(ct) && len < MAX_TEXT))
+      if (t === 'hls' || t === 'dash' || ((/json|text\/plain|xml|vtt|subrip/i.test(ct) || isSubUrl(url)) && len < MAX_TEXT))
         readText(r.clone(), MAX_TEXT)
           .then((x) => {
             if (x) sniffBody(url, x);
@@ -67,12 +70,13 @@ export function hookNetwork() {
         return;
       }
       if (kind === '' || kind === 'text') {
-        if (TEXTY.test(ct) || typeOf(url, ct)) sniffBody(url, x.responseText);
+        if (TEXTY.test(ct) || typeOf(url, ct) || isSubUrl(url)) sniffBody(url, x.responseText);
       } else if (kind === 'json') {
         if (x.response) scanText(JSON.stringify(x.response));
       } else if (kind === 'arraybuffer' && x.response) {
         const head = new Uint8Array(x.response, 0, Math.min(400, x.response.byteLength));
-        if (tag4(head, 0) === '#EXT' || typeOf(url, ct) === 'dash') sniffBody(url, new TextDecoder().decode(x.response));
+        if (/^(#EXT|WEBV)$/.test(tag4(head, 0)) || typeOf(url, ct) === 'dash' || isSubUrl(url))
+          sniffBody(url, new TextDecoder().decode(x.response));
         else noteMedia(url, ct, x.status);
       } else noteMedia(url, ct, x.status);
     } catch {

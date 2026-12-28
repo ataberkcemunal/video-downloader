@@ -1,0 +1,216 @@
+import { L, nativeFetch } from './core/env.js';
+import { getText } from './core/net.js';
+import { mimeOf } from './core/sinks.js';
+import { pool } from './core/tasks.js';
+import { absUrl, extOf, isHttp } from './core/util.js';
+import { view } from './core/view.js';
+import { decrypt, probeStart } from './download.js';
+import { parseM3U8 } from './manifest/m3u8.js';
+import { CueReader, isSubtitle, isThumbs, joinCues, parseText, toSrt, wrapTicks } from './media/cues.js';
+
+/**
+ * Altyazı kaydı: { key, lang, name, forced, url | segs | text, hls }
+ * Üç kaynaktan gelir: yayın listesi (HLS/DASH), `<track>` etiketi ve oynatıcının yüklediği dosyalar.
+ */
+export const SUB_EXT = /^(vtt|srt|ttml|dfxp)$/;
+const NOT_SUBS = /thumb|sprite|storyboard|chapter|preview/i;
+
+// ── Adları ──
+const languageIn = (code, locale) => {
+  try {
+    return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || '';
+  } catch {
+    return '';
+  }
+};
+export const langName = (code) => {
+  const ui = L('tr', 'en'),
+    n = languageIn(code, ui);
+  return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
+};
+/** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
+export function langOf(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return '';
+  }
+  for (const k of ['lang', 'language', 'srclang', 'hl', 'locale']) {
+    const v = u.searchParams.get(k);
+    if (v && langName(v)) return v;
+  }
+  const m = /(?:^|[._\-\s/])([a-z]{2,3}(?:[-_][A-Z]{2}|-[A-Z][a-z]{3})?)$/.exec(decodeName(u.pathname).replace(/\.[^.]+$/, ''));
+  const code = m?.[1].replace('_', '-');
+  return code && langName(code) ? code : '';
+}
+const decodeName = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+export const subLabel = (s) => {
+  const n = langName(s.lang),
+    name = (s.name || '').trim();
+  // Ad yalnızca dili yineliyorsa ("English", "en") dili arayüzün dilinde yaz; "English (CC)" gibi adlar kalsın.
+  const same = [s.lang, languageIn(s.lang, 'en'), languageIn(s.lang, s.lang)].some((x) => x && x.toLowerCase() === name.toLowerCase());
+  const full = (name && !(n && same) ? name : n) || s.lang || L('Altyazı', 'Subtitle');
+  return full + (s.forced && !/forced|zorunlu/i.test(full) ? L(' (zorunlu)', ' (forced)') : '');
+};
+
+// ── Oynatıcının yüklediği ya da sayfanın ayarlarında geçen dosyalar ──
+const found = new Map();
+/** İçeriği okununca altyazı olmadığı anlaşılan adresler: küçük resim listeleri ve yayın parçaları */
+const rejected = new Set();
+const pageOf = () => location.href.split('#')[0];
+export function addSub(x) {
+  if (!isHttp(x.url) || NOT_SUBS.test(x.url.split(/[?#]/)[0].split('/').pop())) return;
+  const key = x.url.split('#')[0],
+    old = found.get(key);
+  if (x.text?.includes('\uFFFD')) x = { ...x, text: '' }; // UTF-8 değilmiş; indirirken doğru kodlamayla okunur
+  if (rejected.has(key)) return;
+  if (old) {
+    old.text ||= x.text;
+    old.name ||= x.name;
+    old.lang ||= x.lang;
+    old.page = pageOf();
+    return;
+  }
+  if (found.size > 300) found.delete(found.keys().next().value);
+  found.set(key, { name: '', forced: false, page: pageOf(), ...x, key, lang: x.lang || langOf(x.url) });
+  view.changed();
+}
+/** Yüklenen gövde altyazıysa kaydeder. */
+export function sniffSub(url, text) {
+  if (!isSubtitle(text)) return false;
+  if (/<(?:\w+:)?tt[\s>]/.test(text.slice(0, 3000))) addSub({ url, text });
+  else {
+    const { cues, map } = parseText(text);
+    // Zaman eşlemesi olan dosya, HLS parçasıdır.
+    if (map || isThumbs(cues)) {
+      if (rejected.size > 1000) rejected.clear();
+      rejected.add(url.split('#')[0]);
+      found.delete(url.split('#')[0]);
+    } else if (cues.length) addSub({ url, text });
+  }
+  return true;
+}
+const SUB_RE = /["']([^"'\s<>\\]{1,2000}\.(?:vtt|srt|ttml|dfxp)(?:\?[^"'\s<>\\]*)?)["']/gi;
+/** JSON yanıtında ya da sayfa betiğindeki altyazı adresleri; dil ve ad, aynı nesnenin öbür alanlarından okunur. */
+export function scanSubs(flat) {
+  if (!/\.(vtt|srt|ttml|dfxp)/i.test(flat)) return;
+  let n = 0;
+  for (const m of flat.matchAll(SUB_RE)) {
+    if (++n > 60) break;
+    const from = Math.max(flat.lastIndexOf('{', m.index), m.index - 400),
+      to = flat.indexOf('}', m.index);
+    const inside = flat.lastIndexOf('}', m.index) < from; // adres bir nesnenin içinde mi?
+    const near = inside ? flat.slice(from, to < 0 ? m.index + 400 : Math.min(to, m.index + 400)) : '';
+    const field = (k) => new RegExp(`["']?\\b(?:${k})["']?\\s*:\\s*["']([^"']{1,60})["']`, 'i').exec(near)?.[1] || '';
+    if (/thumbnail|chapter|metadata/i.test(field('kind'))) continue;
+    const text = (s) => s.replace(/\\u([\da-f]{4})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
+    const lang = field('srclang|language|lang|languageCode|locale');
+    addSub({ url: absUrl(m[1]), name: text(field('label|name|title')), lang: langName(lang) ? lang : '' });
+  }
+}
+/** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
+function files() {
+  const all = [...found.values()].filter((s) => s.page === pageOf()),
+    count = new Map(),
+    shape = (s) => s.key.split('?')[0].replace(/\d+/g, '#');
+  for (const s of all) count.set(shape(s), (count.get(shape(s)) || 0) + 1);
+  return all.filter((s) => s.name || s.lang || count.get(shape(s)) < 3);
+}
+
+const trackSubs = (v) =>
+  [...(v?.querySelectorAll('track') || [])]
+    .filter((t) => /^(subtitles|captions)$/.test(t.kind) && /^(https?|blob|data):/.test(t.src) && t.src !== 'data:,WEBVTT') // hls.js'in boş izi
+    .map((t) => ({ key: t.src, url: t.src, lang: t.srclang, name: t.label, forced: false }));
+
+/**
+ * Videonun altyazıları. `sure`: bu videoya ait olduğu kesin; `maybe`: sayfada birden çok video olduğundan kesin değil.
+ * @param {any} it
+ * @param {HTMLVideoElement} v
+ * @param {boolean} alone Sayfadaki tek video mu?
+ */
+export function subsFor(it, v, alone) {
+  if (it?.drm || it?.live || (v && v.duration === Infinity)) return { sure: [], maybe: [] };
+  const own = [...(it?.subs || []), ...trackSubs(v)],
+    keys = new Set(own.map((s) => s.key));
+  // Listede altyazı varsa ağda görülen dosyalar çoğunlukla onun parçalarıdır.
+  const rest = it?.subs?.length ? [] : files().filter((s) => !keys.has(s.key));
+  const mine = (navigator.languages || []).map((l) => l.slice(0, 2).toLowerCase());
+  const rank = (s) => {
+    const i = mine.indexOf((s.lang || '').slice(0, 2).toLowerCase());
+    return i < 0 ? 99 : i;
+  };
+  const sort = (list) => {
+    const seen = new Set();
+    return list.filter((s) => !seen.has(s.key) && seen.add(s.key)).sort((a, b) => rank(a) - rank(b));
+  };
+  return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
+}
+
+// ── İndirme ──
+/** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */
+export async function downloadSub(task, sub, sink, name, referer, it) {
+  const reader = new CueReader(sub.lang),
+    cues = [];
+  let segs = [{ url: sub.url, time: 0 }];
+  if (sub.segs) segs = sub.segs;
+  else if (sub.hls) {
+    const pl = parseM3U8(await getText(sub.url, { referer, signal: task.signal }), sub.url);
+    segs = pl.segs;
+  }
+  if (!segs.length) throw new Error(L('Listede indirilecek parça yok', 'The playlist has no segments to download'));
+  task.total = segs.length;
+  const maps = new Map();
+  const part = async (x, seg, optional) => {
+    const d = await task.get(x.url, { range: x.range, referer, optional });
+    return d && x.key ? decrypt(task, d, x.key, seg.seq, referer) : d;
+  };
+  const load = async (seg) => {
+    if (sub.text) return { data: new TextEncoder().encode(sub.text) };
+    if (/^(blob|data):/.test(seg.url)) return { data: new Uint8Array(await (await nativeFetch(seg.url)).arrayBuffer()) };
+    const id = seg.map && `${seg.map.url}|${seg.map.range}`;
+    if (id && !maps.has(id)) maps.set(id, part(seg.map, seg, false));
+    // Altyazı listeleri videodan uzun olabilir; sondaki eksik parça hata değildir.
+    const [init, data] = await Promise.all([id ? maps.get(id) : null, part(seg, seg, segs.length > 1)]);
+    return { init, data };
+  };
+  let zero = null,
+    missing = 0;
+  await pool(task, segs, load, async (seg, { init, data }) => {
+    task.done++;
+    if (!data) {
+      missing++;
+      return;
+    }
+    if (missing)
+      task.warn = L(
+        'Altyazının bazı parçaları sunucuda bulunamadı; eksik satırlar olabilir.',
+        'Some parts of the subtitle were missing on the server, so lines may be missing.',
+      );
+    const got = reader.read(data, init);
+    let off = seg.off || 0;
+    const mp4 = sub.hls && !!init;
+    if (got.cues.length && (got.map || mp4)) {
+      // HLS'te bu saatler videonun saatidir; kaydedilen dosya ise videonun ilk karesinden başlar.
+      zero ??= await probeStart(task, it, referer);
+      off = got.map ? wrapTicks(got.map.mpegts - zero * 90000) / 90000 - got.map.local : -zero;
+    }
+    for (const c of got.cues) cues.push({ start: c.start + off, end: c.end + off, text: c.text });
+  });
+  const list = joinCues(cues);
+  if (!list.length)
+    throw new Error(
+      missing === segs.length
+        ? L('Altyazı dosyası sunucuda bulunamadı', 'The subtitle file wasn’t found on the server')
+        : L('Altyazı boş ya da biçimi tanınmıyor', 'The subtitle is empty or its format isn’t recognized'),
+    );
+  await sink.write(new TextEncoder().encode(toSrt(list)));
+  await sink.close(name, mimeOf('srt'));
+}
+export const isSubUrl = (url) => SUB_EXT.test(extOf(url));

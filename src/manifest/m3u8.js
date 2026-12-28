@@ -13,6 +13,7 @@ export function parseM3U8(text, base) {
     .filter(Boolean);
   const variants = [],
     audios = [],
+    subs = new Map(),
     segs = [];
   let inf = null,
     dur = 0,
@@ -40,7 +41,7 @@ export function parseM3U8(text, base) {
     if (tag === '#EXT-X-STREAM-INF') inf = attrs(v);
     else if (tag === '#EXT-X-MEDIA') {
       const a = attrs(v);
-      if (a.TYPE === 'AUDIO')
+      if (a.TYPE === 'AUDIO') {
         audios.push({
           group: a['GROUP-ID'],
           name: a.NAME || a.LANGUAGE || L('Ses', 'Audio'),
@@ -48,6 +49,13 @@ export function parseM3U8(text, base) {
           url: a.URI ? absUrl(a.URI, base) : null,
           def: a.DEFAULT === 'YES',
         });
+      } else if (a.TYPE === 'SUBTITLES' && a.URI) {
+        // Aynı altyazı her kalite grubunda yinelenebilir.
+        const url = absUrl(a.URI, base),
+          forced = a.FORCED === 'YES',
+          k = [a.LANGUAGE, a.NAME, forced].join('|');
+        if (url && !subs.has(k)) subs.set(k, { key: url, url, hls: true, lang: a.LANGUAGE || '', name: a.NAME || '', forced });
+      }
     } else if (tag === '#EXTINF') dur = parseFloat(v) || 0;
     else if (tag === '#EXT-X-DISCONTINUITY') disc++;
     else if (tag === '#EXT-X-MEDIA-SEQUENCE') seq = parseInt(v, 10) || 0;
@@ -89,6 +97,13 @@ export function parseM3U8(text, base) {
       }
     }
   }
-  if (variants.length) return { master: true, variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw), audios, drm };
+  if (variants.length)
+    return {
+      master: true,
+      variants: variants.sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw),
+      audios,
+      subs: [...subs.values()],
+      drm,
+    };
   return { master: false, segs, live, target, drm, duration: time };
 }

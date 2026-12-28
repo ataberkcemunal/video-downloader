@@ -1,10 +1,11 @@
-import { download, grabAll, recordCapture } from '../actions.js';
+import { download, downloadSubtitle, grabAll, recordCapture } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
 import { DrmError, fmtSize, fmtTime } from '../core/util.js';
 import { audiosFor, fits, itemOf, items } from '../items.js';
 import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
+import { subLabel, subsFor } from '../subtitles.js';
 import { fileOf, h, resOf } from './dom.js';
 
 const join = (...x) => x.filter(Boolean).join(' · ');
@@ -40,8 +41,22 @@ export const menu = {
     const busy = [...items.values()].some((i) => !i.maybe && i.state === 'loading');
     const maybe = it ? [] : [...items.values()].filter((i) => fits(i, v));
     const now = resOf(v);
+    const subs = subsFor(it, v, this.pageVideos().length < 2);
+    const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
+    const subRows = (list) =>
+      list.map((s) =>
+        this.row(
+          subLabel(s),
+          'SRT',
+          this.pick(() => downloadSubtitle(s, it, v, list)),
+        ),
+      );
+    if (this.view === 'subs') {
+      this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
+      return;
+    }
     if (this.view === 'more') {
-      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration)].join('|'), () => [
+      this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
         this.row(L('‹ Geri', '‹ Back'), '', go('main')),
         ...(it?.url ? this.links(it) : []),
         it &&
@@ -66,6 +81,11 @@ export const menu = {
           this.note(L(`Bu videoya ait olabilir: ${fileOf(i.url)}`, `Might belong to this video: ${fileOf(i.url)}`)),
           ...this.options(i, v),
         ]),
+        subs.maybe.length &&
+          this.note(
+            L('Sayfada bulunan altyazılar; başka videoya ait olabilir', 'Subtitles found on the page. May belong to another video'),
+          ),
+        ...subRows(subs.maybe),
         this.row(L('Ayarlar', 'Settings'), '›', go('set')),
       ]);
       this.refresh(el);
@@ -74,7 +94,9 @@ export const menu = {
     const auds = it?.opts ? audiosFor(it) : [];
     this.fill(
       el,
-      ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration)].join('|'),
+      ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration), subSig(subs.sure)].join(
+        '|',
+      ),
       () => {
         const out = [];
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
@@ -140,6 +162,7 @@ export const menu = {
               ),
             ),
           );
+        if (subs.sure.length) out.push(this.row(L('Altyazılar', 'Subtitles'), `${subs.sure.length} ›`, go('subs')));
         out.push(
           h('hr', {}),
           this.check(

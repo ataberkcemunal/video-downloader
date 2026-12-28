@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { subInit, subSegment, ttml, ttmlBytes, vttc, vtte } from './pack-subs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const media = path.join(here, '.media'),
@@ -91,6 +92,13 @@ function serve(req, res, cdn) {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end('{"v":"http:\\/\\/localhost:8801\\/direct.mp4?a=1\\u0026b=2"}');
   }
+  if (Object.hasOwn(SUBS, u.pathname)) {
+    const ext = u.pathname.split('.').pop();
+    res.writeHead(200, {
+      'content-type': MIME[ext] || { vtt: 'text/vtt', ttml: 'application/ttml+xml' }[ext] || 'application/octet-stream',
+    });
+    return res.end(SUBS[u.pathname]());
+  }
   const mod = /^\/mod\/(.+)/.exec(u.pathname);
   const file = mod ? path.join(mods, mod[1]) : path.join(media, u.pathname);
   if (!fs.existsSync(file)) {
@@ -114,6 +122,54 @@ function serve(req, res, cdn) {
   res.writeHead(200, { ...h, 'content-length': body.length });
   return res.end(body);
 }
+// Altyazılar: 2. ve 6. saniyedeki flaşlara denk gelir. HLS'te yayın saati 1,458667 sn (131280) ile başlar.
+const vtt =
+  (t, a, b, head = '') =>
+  () =>
+    `WEBVTT\n${head}\n${a} --> ${b}\n${t}\n`;
+const tsMap = 'X-TIMESTAMP-MAP=MPEGTS:131280,LOCAL:00:00:00.000\n';
+const mediaText = (f) => fs.readFileSync(path.join(media, f), 'utf8');
+const subSet = (id, attrs, rep) => `<AdaptationSet id="${id}" ${attrs}>${rep}</AdaptationSet>`;
+const segRep = (n, codec) =>
+  `<Representation id="${n}" mimeType="application/mp4" codecs="${codec}" bandwidth="1"><SegmentTemplate timescale="1000" duration="4000" initialization="/alt/${n}-init.m4s" media="/alt/${n}-$Number$.m4s" startNumber="1" endNumber="2"/></Representation>`;
+const SUBS = {
+  '/alt/master.m3u8': () =>
+    '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="en.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,SUBTITLES="s"\n/ts/v.m3u8\n',
+  '/alt/tr.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ntr0.vtt\n#EXTINF:4,\ntr1.vtt\n#EXTINF:4,\nyok.vtt\n#EXT-X-ENDLIST\n',
+  '/alt/en.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\nen.vtt\n#EXT-X-ENDLIST\n',
+  '/alt/en.vtt': vtt('Hello', '00:02.000', '00:03.000'),
+  '/alt/tr0.vtt': vtt('Birinci', '00:02.000', '00:04.000', tsMap),
+  '/alt/tr1.vtt': () => `${vtt('Birinci', '00:04.000', '00:04.500', tsMap)()}\n00:06.000 --> 00:07.000\nİkinci\n`,
+  '/alt/m.mpd': () =>
+    mediaText('dash/m.mpd')
+      .replace(/(initialization|media)="/g, '$1="/dash/')
+      .replace(
+        '</Period>',
+        subSet(5, 'lang="tr" contentType="text"', segRep('w', 'wvtt')) +
+          subSet(6, 'lang="en" contentType="text"', segRep('t', 'stpp')) +
+          subSet(
+            7,
+            'lang="de" mimeType="application/ttml+xml"',
+            '<Representation id="d" bandwidth="1"><BaseURL>/alt/de.ttml</BaseURL></Representation>',
+          ) +
+          '</Period>',
+      ),
+  '/alt/w-init.m4s': () => subInit('wvtt', 'text'),
+  '/alt/w-1.m4s': () => subSegment(0, [[2000, vtte()], [2000, vttc('Birinci')]]), // prettier-ignore
+  '/alt/w-2.m4s': () => subSegment(4000, [[500, vttc('Birinci')], [1500, vtte()], [1000, vttc('İkinci')]]), // prettier-ignore
+  '/alt/t-init.m4s': () => subInit('stpp', 'subt'),
+  '/alt/t-1.m4s': () => subSegment(0, [[4000, ttmlBytes('<p begin="00:00:02.000" end="00:00:04.500">One<br/>two</p>')]]),
+  '/alt/t-2.m4s': () => subSegment(4000, [[4000, ttmlBytes('<p begin="6s" dur="1s">Three</p>')]]),
+  '/alt/de.ttml': () =>
+    ttml(
+      '<p begin="00:00:02:12" end="75f">Eins\n   <span>zwei</span></p><p begin="6s"><span begin="0s" end="1s">Drei</span></p>',
+      'ttp:frameRate="25"',
+    ),
+  '/alt/film.tr.vtt': vtt('Dosya', '00:02.000', '00:03.000'),
+  '/alt/oynatici.vtt': vtt('Ağdan', '00:02.000', '00:03.000'),
+  '/alt/kareler.vtt': vtt('kare.jpg#xywh=0,0,10,10', '00:02.000', '00:03.000'),
+  '/alt/kapali.srt': () => Buffer.from('1\n00:00:02,000 --> 00:00:03,000\n\xfe\xfd\xf0\n', 'latin1'),
+};
 const s1 = http.createServer((q, r) => serve(q, r, false)).listen(8801);
 const s2 = http.createServer((q, r) => serve(q, r, true)).listen(8802);
 
@@ -1785,6 +1841,115 @@ test('dokununca-dugme', async () => {
   await p.waitForTimeout(300);
   assert(await p.evaluate(() => __vy.ui.pins.has(v1)), 'dokununca düğme çıkmadı');
 });
+// ── Altyazı ──
+const hlsPage = (url) =>
+  `<!doctype html><meta charset=utf-8><title>Film</title><script src="/mod/hls.js/dist/hls.min.js"></script>${hlsVid('v1', url)}`;
+PAGES['alt-hls.html'] = hlsPage('/alt/master.m3u8');
+PAGES['alt-dash.html'] =
+  '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 controls muted width=640 height=360></video><script src="/mod/dashjs/dist/modern/umd/dash.all.min.js"></script><script>dashjs.MediaPlayer().create().initialize(v1,"/alt/m.mpd",true)</script>';
+PAGES['alt-dosya.html'] =
+  '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 src="/direct.mp4" controls muted width=640 height=360><track kind=subtitles srclang=tr label="Türkçe" src="/alt/film.tr.vtt"><track kind=metadata src="/alt/kareler.vtt"></video><script>const ayar={tracks:[{file:"\\/alt\\/kapali.srt",label:"Kapalı",srclang:"tr"}]};fetch("/alt/oynatici.vtt").then(r=>r.text());const x=new XMLHttpRequest();x.open("GET","/alt/kareler.vtt");x.responseType="arraybuffer";x.send()</script>';
+PAGES['alt-iki.html'] = PAGES['alt-dosya.html'] + '<video id=v2 src="/direct.mp4?2" width=300 height=200></video>';
+const openMenu = async (p) => {
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.waitForFunction(() => v1.readyState >= 2);
+  await p.waitForTimeout(400);
+  const b = await hoverPin(p, 'v1');
+  await p.mouse.click(b.x + 48, b.y + 18);
+  await p.waitForTimeout(900);
+};
+for (const [id, page, rows, pick, name, want] of [
+  ['hls-parcali', 'alt-hls.html', 'Türkçe,İngilizce', 'Türkçe', 'Film [360p].tr.srt', '2,000>4,500 Birinci|6,000>7,000 İkinci'],
+  ['hls-tek', 'alt-hls.html', 'Türkçe,İngilizce', 'İngilizce', 'Film [360p].en.srt', '2,000>3,000 Hello'],
+  ['dash-wvtt', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'Türkçe', 'Film [360p].tr.srt', '2,000>4,500 Birinci|6,000>7,000 İkinci'],
+  ['dash-stpp', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'İngilizce', 'Film [360p].en.srt', '2,000>4,500 One/two|6,000>7,000 Three'],
+  ['dash-ttml', 'alt-dash.html', 'Türkçe,İngilizce,Almanca', 'Almanca', 'Film [360p].de.srt', '2,480>3,000 Eins zwei|6,000>7,000 Drei'],
+  ['track', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Türkçe', 'Film.tr.Türkçe.srt', '2,000>3,000 Dosya'],
+  ['ayar-win1254', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Kapalı', 'Film.tr.Kapalı.srt', '2,000>3,000 şığ'],
+  ['agdan', 'alt-dosya.html', 'Türkçe,Kapalı,Altyazı', 'Altyazı', 'Film.Altyazı.srt', '2,000>3,000 Ağdan'],
+]) {
+  test(`altyazi-${id}`, async (key) => {
+    const p = await open(page);
+    await openMenu(p);
+    await clickRow(p, /^Altyazılar/);
+    const got = (await menuRows(p)).rows.map((r) => r.t.replace(/SRT$/, '')).slice(1);
+    await shot(p, key);
+    assert(got.join() === rows, `satırlar: ${got}`);
+    const r = await grab(p, key, async (q) => {
+      await clickRow(q, new RegExp(`^${pick}SRT`));
+      await q.waitForFunction(() => __vy.tasks.length && !__vy.tasks[0].active);
+    });
+    const text = fs.readFileSync(r.f, 'utf8');
+    const flat = [...text.matchAll(/00:00:0(\S+) --> 00:00:0(\S+)\n([^]*?)\n(?=\n|$)/g)]
+      .map((m) => `${m[1]}>${m[2]} ${m[3].replace(/\n/g, '/')}`)
+      .join('|');
+    assert(flat === want, `${flat} ≠ ${want}`);
+    assert(r.name.replace(/_/g, ' ') === name.replace(/_/g, ' '), `ad: ${r.name}`);
+    assert(!p.errs.length, p.errs.join());
+    await p.context().close();
+    return r.name;
+  });
+}
+test('altyazi-iki-video', async () => {
+  const p = await open('alt-iki.html');
+  await openMenu(p);
+  await clickRow(p, /^Altyazılar1/);
+  await clickRow(p, /Geri/);
+  await clickRow(p, /^Diğer/);
+  const t = (await menuRows(p)).rows.map((r) => r.t);
+  assert(t.some((x) => /başka videoya ait/.test(x)) && t.includes('KapalıSRT'), t.join('|'));
+});
+test('altyazi-yoksa-satir-yok', async () => {
+  const p = await open('coklu.html');
+  await openMenu(p);
+  const t = (await menuRows(p)).rows.map((r) => r.t);
+  assert(t.length > 2 && !t.some((x) => /Altyaz/.test(x)), t.join('|'));
+});
+test('menu-boslugu-kapatmaz', async () => {
+  const p = await open('coklu.html');
+  await openMenu(p);
+  const m = await menuRows(p);
+  await p.mouse.click((m.rect[0] + m.rect[2]) / 2, m.rect[1] + 3);
+  await p.waitForTimeout(400);
+  assert(await menuRows(p), 'menünün içine tıklayınca kapandı');
+});
+// Oynatıcı tıklamayı kendine saklasa da, tıklama çerçevenin dışına ya da içine gelse de menü kapanır.
+PAGES['yutan.html'] = PAGES['coklu.html'].replace(
+  '<script',
+  "<script>for (const n of ['pointerdown', 'mousedown', 'click']) addEventListener(n, (e) => { if (e.clientY > 300) e.stopImmediatePropagation(); }, true)</script><script",
+);
+PAGES['cerceveli.html'] =
+  '<!doctype html><meta charset=utf-8><title>Üst</title><body style="margin:0"><iframe id=f src="http://127.0.0.1:8801/coklu.html" style="display:block;border:0;width:760px;height:460px"></iframe><p>Yazı</p>';
+PAGES['yaninda.html'] =
+  PAGES['coklu.html'] + '<iframe src="/bos.html" style="position:absolute;left:720px;top:40px;width:150px;height:200px"></iframe>';
+for (const [id, page, x, y] of [
+  ['bos-alan', 'coklu.html', 800, 550],
+  ['video', 'coklu.html', 100, 330],
+  ['yutan-oynatici', 'yutan.html', 100, 330],
+  ['cerceveden-disari', 'cerceveli.html', 600, 560],
+  ['cercevenin-icine', 'yaninda.html', 790, 150],
+]) {
+  test(`menu-disari-tik-${id}`, async () => {
+    const p = await open(page);
+    await p.setViewportSize({ width: 900, height: 620 });
+    const f = page === 'cerceveli.html' ? p.frames()[1] : p.mainFrame();
+    await f.waitForFunction(() => v1.readyState >= 2);
+    await p.mouse.move(250, 200);
+    await p.mouse.move(260, 230);
+    await p.waitForTimeout(400);
+    const b = await f.evaluate(() => {
+      const r = __vy.ui.pins.get(v1).more.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await p.mouse.click(b.x, b.y);
+    await p.waitForTimeout(400);
+    assert(await f.evaluate(() => __vy.ui.menuFor === v1), 'menü açılmadı');
+    await p.mouse.click(x, y);
+    await p.waitForTimeout(400);
+    assert(await f.evaluate(() => !__vy.ui.menuFor), 'menü açık kaldı');
+    await p.context().close();
+  });
+}
 
 // Testler birbirinden bağımsızdır; dördü aynı anda koşar.
 await Promise.all(

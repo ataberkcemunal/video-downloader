@@ -1,17 +1,7 @@
-import { L, W } from '../core/env.js';
+import { L } from '../core/env.js';
 import { absUrl } from '../core/util.js';
+import { parseXml } from '../core/xml.js';
 
-function parseXml(text) {
-  let src = text;
-  // Trusted Types zorunlu sayfalarda DOMParser yalnızca politika üzerinden çalışır.
-  try {
-    if (W.trustedTypes)
-      src = W.trustedTypes.createPolicy(`vy-${Math.random().toString(36).slice(2)}`, { createHTML: (s) => s }).createHTML(text);
-  } catch {
-    /* politika izinli değil, düz metni dene */
-  }
-  return new DOMParser().parseFromString(src, 'application/xml');
-}
 /** Bozuk süre bilgisi milyonlarca (ya da sonsuz) parça üretip sekmeyi kilitlemesin. */
 function checkCount(n) {
   if (!(n <= 2e5)) throw new Error(L('MPD okunamadı', 'Couldn’t read the MPD'));
@@ -57,8 +47,9 @@ export function parseMPD(text, base) {
           if (kids(R, 'ContentProtection').length) drm = true;
           const at = (n) => R.getAttribute(n) || A.getAttribute(n) || '';
           const mime = at('mimeType') || `${A.getAttribute('contentType') || ''}/`;
-          const kind = mime.split('/')[0];
-          if (kind !== 'video' && kind !== 'audio') continue;
+          const isText = /^(wvtt|stpp)/.test(at('codecs')) || A.getAttribute('contentType') === 'text' || /^text\/|ttml\+xml/.test(mime);
+          const kind = isText ? 'text' : mime.split('/')[0];
+          if (kind !== 'video' && kind !== 'audio' && kind !== 'text') continue;
           const rBase = baseOf(R, aBase);
           const chain = [R, A, P];
           const find = (n) => chain.map((e) => kids(e, n)[0]).filter(Boolean);
@@ -76,6 +67,8 @@ export function parseMPD(text, base) {
             fps: rate(at('frameRate')),
             codecs: at('codecs'),
             lang: at('lang'),
+            name: kids(A, 'Label')[0]?.textContent.trim() || '',
+            forced: kids(A, 'Role').some((r) => /^forced/.test(r.getAttribute('value') || '')),
             segs: [],
           };
           const tmpl = find('SegmentTemplate'),
@@ -161,14 +154,15 @@ export function parseMPD(text, base) {
       }
       return reps;
     })
-    .filter((r) => r.length);
+    .filter((r) => r.some((x) => x.kind !== 'text'));
   if (!periods.length) throw new Error(L('MPD içinde oynatılabilir akış yok', 'The MPD has no playable stream'));
   // Sonraki dönemlerde, seçilen kaliteye en yakın akışı bul ve uç uca ekle.
   const join = (rep) => ({
     ...rep,
     segs: periods.flatMap((p, i) => {
       if (!i) return rep.segs;
-      const c = p.filter((r) => r.kind === rep.kind);
+      // Başka dilin altyazısı, eksik altyazının yerini tutmaz.
+      const c = p.filter((r) => r.kind === rep.kind && (r.kind !== 'text' || (r.lang === rep.lang && r.forced === rep.forced)));
       const score = (r) => (r.lang === rep.lang ? 0 : 1e12) + Math.abs(r.h - rep.h) * 1e8 + Math.abs(r.bw - rep.bw);
       return c.length ? c.sort((a, b) => score(a) - score(b))[0].segs : [];
     }),
@@ -178,5 +172,11 @@ export function parseMPD(text, base) {
       .filter((r) => r.kind === k)
       .sort((a, b) => b.h - a.h || b.fps - a.fps || b.bw - a.bw)
       .map(join);
-  return { videos: pick('video'), audios: pick('audio'), live, drm, duration: total ?? clock };
+  // Aynı altyazı birden çok biçimde sunulabilir; dil ve ada göre ilki alınır.
+  const subs = new Map();
+  for (const r of pick('text')) {
+    const k = [r.lang, r.name, r.forced].join('|');
+    if (r.segs.length && !subs.has(k)) subs.set(k, { key: `${base}#${k}`, lang: r.lang, name: r.name, forced: r.forced, segs: r.segs });
+  }
+  return { videos: pick('video'), audios: pick('audio'), subs: [...subs.values()], live, drm, duration: total ?? clock };
 }

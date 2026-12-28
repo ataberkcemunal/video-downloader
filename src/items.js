@@ -88,12 +88,13 @@ export function resolveItem(it) {
           const pl = parseM3U8(text, it.url);
           it.drm = pl.drm;
           if (pl.master) {
-            for (const u of [...pl.variants, ...pl.audios])
+            for (const u of [...pl.variants, ...pl.audios, ...pl.subs])
               if (u.url && u.url !== it.key) {
                 childUrls.add(u.url);
                 items.delete(u.url);
               }
             it.master = pl;
+            it.subs = pl.subs;
             const m = parseM3U8(await getText(pl.variants[0].url, { referer: it.referer }), pl.variants[0].url);
             Object.assign(it, { duration: m.duration, live: m.live, drm: pl.drm || m.drm });
             it.opts = pl.variants.map((v) => ({ ...v, label: optLabel(v, m.live ? 0 : m.duration) }));
@@ -105,7 +106,7 @@ export function resolveItem(it) {
             });
         } else {
           const mpd = parseMPD(text, it.url);
-          Object.assign(it, { mpd, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
+          Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
           it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
         }
         const auds = it.mpd

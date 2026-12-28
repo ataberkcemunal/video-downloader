@@ -92,6 +92,7 @@ const MIMES = {
   '3gp': 'video/3gpp',
   wav: 'audio/wav',
   flac: 'audio/flac',
+  srt: 'application/x-subrip',
 };
 export const mimeOf = (ext) => MIMES[ext] || 'application/octet-stream';
 /** Sunucuların kullandığı standart dışı adlar */

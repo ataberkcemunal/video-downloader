@@ -75,6 +75,7 @@ function start() {
   setInterval(() => releaseMemory(media()), 15000);
   new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   ui.keepHover();
+  ui.watchOutside();
   listenLeave(() => ui.leave());
   checkUpdate();
   document.addEventListener('visibilitychange', () => checkUpdate());

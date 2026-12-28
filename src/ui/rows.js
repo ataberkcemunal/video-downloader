@@ -1,4 +1,4 @@
-import { download } from '../actions.js';
+import { download, withSubs } from '../actions.js';
 import { HOST, L } from '../core/env.js';
 import { tasks } from '../core/tasks.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
@@ -34,10 +34,13 @@ export const rows = {
   /** İmza değişmediyse içerik yeniden kurulmaz; açık seçim kutusu ve odak korunur. */
   fill(el, sig, build) {
     if (el._sig === sig) return;
-    const focused = el.contains(el.getRootNode().activeElement);
+    const active = el.getRootNode().activeElement,
+      focused = el.contains(active),
+      name = focused && active.getAttribute('aria-label');
     el._sig = sig;
     el.replaceChildren(...build().flat().filter(Boolean));
-    if (focused) el.querySelector('button,select,input')?.focus({ preventScroll: true });
+    const next = [...el.querySelectorAll('button,select,input')];
+    if (focused) (next.find((x) => name && x.getAttribute('aria-label') === name) || next[0])?.focus({ preventScroll: true });
   },
   /** Beklenmeyen hata sessizce kaybolmasın: kullanıcıya göster, ayrıntıyı konsola yaz. */
   async guard(run) {
@@ -75,7 +78,7 @@ export const rows = {
         this.row(
           isLive(it) && !isFinite(v.duration) ? L('Canlı yayını kaydet', 'Record live stream') : L('Özgün dosya', 'Original file'),
           [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
-          this.pick(() => download(it, settings.askWhere, v)),
+          this.pick(() => withSubs(it, v, (dest) => download(it, dest, v))),
         ),
       ];
     const best = new Set(),
@@ -89,7 +92,11 @@ export const rows = {
         name,
         // Manifest çözünürlük vermiyorsa ve tek kalite varsa oynayan görüntü odur.
         [single && !o.audioOnly && !o.h && now, ...(it.live ? [L('canlı', 'live')] : rest)].filter(Boolean).join(' · '),
-        this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)),
+        this.pick(() =>
+          o.audioOnly
+            ? download({ ...it, opt: i }, settings.askWhere, v)
+            : withSubs(it, v, (dest) => download({ ...it, opt: i }, dest, v), i),
+        ),
       );
     });
   },
@@ -216,6 +223,15 @@ export const rows = {
         () => L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
       ),
     ];
+  },
+  /** Etiketli seçim kutusu; `list`: [değer, metin] çiftleri */
+  choice(label, list, value, onpick) {
+    const box = h(
+      'select',
+      { 'aria-label': label, onchange: (e) => onpick(e.target.value) },
+      list.map(([k, text]) => h('option', { value: k, selected: k === value }, text)),
+    );
+    return h('label', { className: 'i sel' }, h('b', {}, label), box);
   },
   check(k, label, title, detail) {
     return h(

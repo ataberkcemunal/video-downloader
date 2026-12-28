@@ -1,4 +1,5 @@
 import { L, nativeFetch } from './core/env.js';
+import { findTrack, langFromWords, langName, trackKey, trackLabel } from './core/lang.js';
 import { getText, request } from './core/net.js';
 import { mimeOf } from './core/sinks.js';
 import { pool } from './core/tasks.js';
@@ -7,6 +8,7 @@ import { view } from './core/view.js';
 import { decrypt, probeStart } from './download.js';
 import { parseM3U8 } from './manifest/m3u8.js';
 import { detectLanguage } from './media/language.js';
+import { saveSetting, settings } from './settings.js';
 import { CueReader, decodeText, isSubtitle, isThumbs, joinCues, parseText, toSrt, wrapTicks } from './media/cues.js';
 
 /**
@@ -16,20 +18,6 @@ import { CueReader, decodeText, isSubtitle, isThumbs, joinCues, parseText, toSrt
 export const SUB_EXT = /^(vtt|srt|ttml|dfxp)$/;
 const NOT_SUBS = /thumb|sprite|storyboard|chapter|preview/i;
 
-// ── Adları ──
-const languageIn = (code, locale) => {
-  try {
-    return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || '';
-  } catch {
-    return '';
-  }
-};
-export const langName = (code) => {
-  const ui = L('tr', 'en'),
-    n = languageIn(code, ui);
-  return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
-};
-const NAMED = 'tr en de fr es pt it nl pl sv da no fi cs hu ro id vi ru uk bg ar fa he el hi th ja ko zh'.split(' ');
 /** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
 export function langOf(url) {
   let u;
@@ -46,12 +34,12 @@ export function langOf(url) {
   const code = m?.[1].replace('_', '-');
   if (code && langName(code)) return code;
   // Dil adı açık yazılmış: Turkish.vtt, film_english_1.srt
-  const words = decodeName(u.pathname)
-    .split('/')
-    .pop()
-    .toLowerCase()
-    .split(/[^\p{L}]+/u);
-  return NAMED.find((c) => [languageIn(c, 'en'), languageIn(c, c)].some((n) => words.includes(n.toLowerCase()))) || '';
+  return langFromWords(
+    decodeName(u.pathname)
+      .split('/')
+      .pop()
+      .split(/[^\p{L}]+/u),
+  );
 }
 const decodeName = (s) => {
   try {
@@ -61,11 +49,7 @@ const decodeName = (s) => {
   }
 };
 export const subLabel = (s) => {
-  const n = langName(s.lang),
-    name = (s.name || '').trim();
-  // Ad yalnızca dili yineliyorsa ("English", "en") dili arayüzün dilinde yaz; "English (CC)" gibi adlar kalsın.
-  const same = [s.lang, languageIn(s.lang, 'en'), languageIn(s.lang, s.lang)].some((x) => x && x.toLowerCase() === name.toLowerCase());
-  const full = (name && !(n && same) ? name : n) || s.lang || L('Altyazı', 'Subtitle');
+  const full = trackLabel(s, L('Altyazı', 'Subtitle'));
   return full + (s.forced && !/forced|zorunlu/i.test(full) ? L(' (zorunlu)', ' (forced)') : '');
 };
 
@@ -130,28 +114,44 @@ export function scanSubs(flat) {
 }
 /** Okunan dosyalardan öğrenilenler: adres → { lang, text } */
 const learned = new Map();
-/** Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler. */
+const reading = new Map();
+/** Dili ancak dosya okununca anlaşılacak altyazı */
+export const unread = (s) => !s.lang && !s.name && !s.segs && !s.hls && !learned.has(s.key);
+/**
+ * Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler.
+ * Sonuçlar birlikte açıklanır: açık seçim kutusu her dosyada yeniden kurulmasın.
+ */
 export function identify(subs, referer) {
-  for (const s of subs) {
-    if (s.lang || s.name || s.segs || s.hls || learned.has(s.key)) continue;
-    const info = { lang: '', text: '' };
-    learned.set(s.key, info);
-    (async () => {
-      try {
-        const local = /^(blob|data):/.test(s.url);
-        const text =
-          s.text ||
-          decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
-        const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
-        if (!cues.length || isThumbs(cues)) rejected.add(s.key);
-        info.text = cues.map((c) => c.text).join('\n');
-        info.lang = detectLanguage(info.text);
-      } catch {
-        /* okunamadı; dosya adıyla gösterilir */
-      }
+  const fresh = subs.filter((s) => unread(s) && !reading.has(s.key));
+  const read = async (s) => {
+    const info = { lang: '', text: '', bad: false };
+    try {
+      const local = /^(blob|data):/.test(s.url);
+      const text =
+        s.text ||
+        decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
+      const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
+      info.bad = !cues.length || isThumbs(cues);
+      info.text = cues.map((c) => c.text).join('\n');
+      info.lang = detectLanguage(info.text);
+    } catch {
+      /* okunamadı; dosya adıyla gösterilir */
+    }
+    return info;
+  };
+  if (fresh.length) {
+    const all = Promise.all(fresh.map(read)).then((infos) => {
+      infos.forEach((info, i) => {
+        const { key } = fresh[i];
+        if (info.bad) rejected.add(key);
+        learned.set(key, info);
+        reading.delete(key);
+      });
       view.changed();
-    })();
+    });
+    for (const s of fresh) reading.set(s.key, all);
   }
+  return Promise.all(new Set(subs.map((s) => reading.get(s.key))));
 }
 /** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
 function files() {
@@ -194,6 +194,30 @@ export function subsFor(it, v, alone) {
   };
   return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
 }
+
+// ── Seçim ──
+/** Videoda elle seçilen altyazı. Dil ayarlarda da hatırlanır; bu kayıt aynı dildeki seçenekleri ayırır. */
+const chosen = new WeakMap();
+/** Seçili altyazının anahtarı; `all` hepsi, boş ise hiçbiri. */
+export function subChoice(list, v) {
+  const key = v && chosen.get(v);
+  if (key && list.some((s) => s.key === key)) return key;
+  if (settings.subLang === 'all') return list.length > 1 ? 'all' : list[0]?.key || '';
+  const full = list.filter((s) => !s.forced),
+    from = findTrack(full, settings.subLang) >= 0 ? full : list;
+  return from[findTrack(from, settings.subLang)]?.key || '';
+}
+export function chooseSub(list, v, key) {
+  const s = list.find((x) => x.key === key);
+  if (s) chosen.set(v, key);
+  else chosen.delete(v);
+  // Dili bilinmeyen altyazı yalnızca bu video için seçilir.
+  if (!s || trackKey(s)) saveSetting({ subLang: s ? trackKey(s) : key });
+}
+export const pickSubs = (list, v) => {
+  const key = subChoice(list, v);
+  return key === 'all' ? list : list.filter((s) => s.key === key);
+};
 
 // ── İndirme ──
 /** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */

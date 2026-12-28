@@ -1,11 +1,12 @@
-import { download, downloadSubtitle, grabAll, recordCapture } from '../actions.js';
+import { download, downloadSubs, grabAll, recordCapture, withSubs } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
+import { trackLabel } from '../core/lang.js';
 import { DrmError, fmtSize, fmtTime } from '../core/util.js';
-import { audiosFor, fits, itemOf, items } from '../items.js';
+import { audiosFor, chooseAudio, fits, itemOf, items, pickAudio } from '../items.js';
 import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
-import { identify, subLabel, subsFor } from '../subtitles.js';
+import { chooseSub, identify, pickSubs, subChoice, subLabel, subsFor } from '../subtitles.js';
 import { fileOf, h, resOf } from './dom.js';
 
 const join = (...x) => x.filter(Boolean).join(' · ');
@@ -43,22 +44,19 @@ export const menu = {
     const now = resOf(v);
     const subs = subsFor(it, v, this.pageVideos().length < 2);
     const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
-    const subRows = (list) => {
+    /** Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır. */
+    const subNames = (list) => {
       const labels = list.map(subLabel);
       return list.map((s, i) => {
-        // Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır.
         const vague = (!s.lang && !s.name) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
-        const file = vague && /^http/.test(s.url || '') ? fileOf(s.url) : '';
-        const save = this.pick(() => downloadSubtitle(s, it, v, list));
-        return this.row(labels[i], 'SRT', save, file, file && (() => file));
+        return { s, label: labels[i], file: vague && /^http/.test(s.url || '') ? fileOf(s.url) : '' };
       });
     };
-    if (this.view === 'subs') {
-      identify(subs.sure, it?.referer);
-      this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
-      this.refresh(el);
-      return;
-    }
+    const subRows = (list) =>
+      subNames(list).map(({ s, label, file }) => {
+        const save = this.pick(() => downloadSubs([s], it, v, list));
+        return this.row(label, 'SRT', save, file, file && (() => file));
+      });
     if (this.view === 'more') {
       identify(subs.maybe, it?.referer);
       this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
@@ -70,7 +68,7 @@ export const menu = {
           this.row(
             L('Oynatıcı akışından indir', 'Download player stream'),
             now,
-            this.pick(() => grabAll(cap, v)),
+            this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
             L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
             whole(cap, v),
           ),
@@ -96,14 +94,60 @@ export const menu = {
       this.refresh(el);
       return;
     }
-    const auds = it?.opts ? audiosFor(it) : [];
+    identify(subs.sure, it?.referer);
+    const auds = it?.opts ? audiosFor(it) : [],
+      aud = pickAudio(it || {}, auds),
+      picked = subChoice(subs.sure, v);
     this.fill(
       el,
-      ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration), subSig(subs.sure)].join(
-        '|',
-      ),
+      [
+        'main',
+        it?.key,
+        it?.state,
+        it?.size,
+        it?.drm,
+        cap?.key,
+        cap?.drm,
+        !!rec,
+        busy,
+        now,
+        isFinite(v.duration),
+        subSig(subs.sure),
+        aud,
+        picked,
+      ].join('|'),
       () => {
         const out = [];
+        // Seçimler, onları kullanan indirme satırlarının üstünde durur.
+        if (!it?.drm && !cap?.drm) {
+          const name = (a) => join(trackLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
+          if (auds.length > 1)
+            out.push(
+              this.choice(
+                L('Ses', 'Audio'),
+                auds.map((a, i) => [String(i), name(a)]),
+                String(aud),
+                (i) => chooseAudio(it, +i),
+              ),
+            );
+          if (subs.sure.length)
+            out.push(
+              this.choice(
+                L('Altyazı', 'Subtitles'),
+                [
+                  ['', L('Yok', 'None')],
+                  ...subNames(subs.sure).map(({ s, label, file }) => [s.key, join(label, file)]),
+                  subs.sure.length > 1 && ['all', L('Tümü', 'All')],
+                ].filter(Boolean),
+                picked,
+                (key) => {
+                  chooseSub(subs.sure, v, key);
+                  this.render();
+                },
+              ),
+            );
+          if (out.length) out.push(h('hr', {}));
+        }
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
         else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
         else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
@@ -112,7 +156,7 @@ export const menu = {
             this.row(
               L('Şu anki kalite', 'Current quality'),
               now,
-              this.pick(() => grabAll(cap, v)),
+              this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
               L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
               whole(cap, v),
             ),
@@ -150,24 +194,14 @@ export const menu = {
               ),
             ),
           );
-        if (auds.length > 1)
+        if (picked && !it?.drm && !cap?.drm)
           out.push(
-            h(
-              'div',
-              { className: 'i' },
-              h(
-                'select',
-                {
-                  'aria-label': L('Ses izi', 'Audio track'),
-                  onchange: (e) => {
-                    it.aud = +e.target.value;
-                  },
-                },
-                auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
-              ),
+            this.row(
+              L('Yalnızca altyazı', 'Subtitles only'),
+              picked === 'all' ? `${subs.sure.length} SRT` : 'SRT',
+              this.pick(() => downloadSubs(pickSubs(subs.sure, v), it, v, subs.sure)),
             ),
           );
-        if (subs.sure.length) out.push(this.row(L('Altyazılar', 'Subtitles'), `${subs.sure.length} ›`, go('subs')));
         out.push(
           h('hr', {}),
           this.check(

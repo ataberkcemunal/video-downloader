@@ -47,6 +47,8 @@ export class BlobSink {
 // Disk hedefi: kullanıcının seçtiği dosyaya akıtır, bellek kullanmaz.
 export class FileSink {
   w = null;
+  /** Yarım kalan indirmenin boş dosyasını siler */
+  drop = async () => {};
   pos = 0;
   static async pick(name) {
     const ext = name.split('.').pop();
@@ -56,6 +58,24 @@ export class FileSink {
     });
     const s = new FileSink();
     s.w = await handle.createWritable();
+    return s;
+  }
+  /** Seçilen klasöre yazar; aynı adlı dosyanın üstüne yazmaz, adı numaralar. */
+  static async into(dir, name) {
+    const [, base, ext] = /^(.*?)(\.[^.]+)?$/.exec(name);
+    let free = name;
+    for (let i = 1; ; i++) {
+      try {
+        await dir.getFileHandle(free);
+      } catch (e) {
+        if (e.name === 'NotFoundError') break;
+        if (e.name !== 'TypeMismatchError') throw e; // aynı adlı klasör değilse izin sorunudur
+      }
+      free = `${base} (${i})${ext || ''}`;
+    }
+    const s = new FileSink();
+    s.w = await (await dir.getFileHandle(free, { create: true })).createWritable();
+    s.drop = () => dir.removeEntry(free);
     return s;
   }
   async write(u8) {
@@ -71,6 +91,7 @@ export class FileSink {
   async abort() {
     try {
       await this.w.abort();
+      await this.drop();
     } catch {
       /* zaten kapalı */
     }

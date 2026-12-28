@@ -1,8 +1,10 @@
 import { L } from './core/env.js';
 import { media } from './core/media-elements.js';
 import { getText, probe } from './core/net.js';
-import { DrmError, extOf, fmtSize, isHttp } from './core/util.js';
+import { DrmError, extOf, fmtSize, isHttp, nextId } from './core/util.js';
 import { view } from './core/view.js';
+import { findTrack, trackKey } from './core/lang.js';
+import { saveSetting, settings } from './settings.js';
 import { sendToTop } from './frames.js';
 import { parseM3U8 } from './manifest/m3u8.js';
 import { parseMPD } from './manifest/mpd.js';
@@ -45,7 +47,7 @@ export function addItem(x) {
     referer: location.href,
     at: Date.now(),
     opt: 0,
-    aud: 0,
+    aud: null, // elle seçilen ses izi
     ...x,
   };
   items.set(key, it);
@@ -109,9 +111,7 @@ export function resolveItem(it) {
           Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
           it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
         }
-        const auds = it.mpd
-          ? it.mpd.audios.map((a) => ({ ...a, name: [a.lang, `${Math.round(a.bw / 1000)} kbps`].filter(Boolean).join(' · ') }))
-          : null;
+        const auds = it.mpd ? it.mpd.audios.map((a) => ({ ...a, rate: `${Math.round(a.bw / 1000)} kbps` })) : null;
         if (auds) it.audios = auds;
         if (it.mpd || it.master?.audios.length || it.type === 'hls')
           it.opts.push({ audioOnly: true, label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
@@ -138,6 +138,31 @@ export const audiosFor = (it) => {
   return it.master.audios.filter((a) => a.group === g).sort((a, b) => b.def - a.def);
 };
 
+/** Son yüklenen adresler; oynatıcı yalnızca çaldığı sesin parçalarını indirir. */
+const loaded = new Map();
+export function noteLoaded(url) {
+  const key = url.split('#')[0];
+  loaded.delete(key);
+  loaded.set(key, nextId());
+  if (loaded.size > 600) loaded.delete(loaded.keys().next().value);
+}
+/** Ses izinin sırası: elle seçilen, son seçilen dil, oynatıcıda çalan, sitenin varsayılanı. */
+export function pickAudio(it, auds = audiosFor(it)) {
+  if (auds[it.aud]) return it.aud;
+  const known = findTrack(auds, settings.audioLang);
+  if (known >= 0) return known;
+  const last = auds.map((a) =>
+    (a.url ? [a.url] : (a.segs || []).map((s) => s.url)).reduce((m, u) => Math.max(m, loaded.get(u?.split('#')[0]) || 0), 0),
+  );
+  const at = last.reduce((m, x) => Math.max(m, x), 0);
+  return at ? last.indexOf(at) : 0;
+}
+export function chooseAudio(it, i) {
+  const a = audiosFor(it)[i];
+  it.aud = i;
+  if (a && trackKey(a)) saveSetting({ audioLang: trackKey(a) });
+}
+
 async function hlsSource(key, url, accept, referer) {
   const pl = parseM3U8(await getText(url, { referer }), url);
   if (pl.drm) throw new DrmError();
@@ -146,7 +171,7 @@ async function hlsSource(key, url, accept, referer) {
 export async function buildSources(it) {
   const o = it.opts[it.opt],
     auds = audiosFor(it),
-    a = auds[it.aud] || auds[0];
+    a = auds[pickAudio(it, auds)];
   const V = new Set(['video']),
     A = new Set(['audio']),
     AV = new Set(['video', 'audio']);
@@ -185,6 +210,10 @@ export function streamItem(v) {
   return c.length === 1 && media().filter((x) => fits(c[0], x)).length === 1 ? c[0] : null;
 }
 export const itemOf = (v) => srcItem(v) || streamItem(v);
+export const pageVideos = () =>
+  media().filter(
+    (v) => v.localName === 'video' && v.isConnected && (v.readyState > 0 || v.currentSrc || v.src || v.srcObject || srcItem(v)),
+  );
 export function videoOf(it) {
   if (it.type === 'mse') return it.video();
   if (it.type === 'record') return it.el;

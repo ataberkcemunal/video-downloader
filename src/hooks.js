@@ -2,7 +2,7 @@ import { mseList } from './capture.js';
 import { tag4 } from './core/bytes.js';
 import { W } from './core/env.js';
 import { absUrl, readText, wrap } from './core/util.js';
-import { addItem, typeOf } from './items.js';
+import { addItem, noteLoaded, typeOf } from './items.js';
 import { isSubUrl, scanSubs, sniffSub } from './subtitles.js';
 
 const MAX_TEXT = 6e6;
@@ -97,6 +97,7 @@ export function hookNetwork() {
     new PerformanceObserver((l) => {
       for (const e of /** @type {PerformanceResourceTiming[]} */ (l.getEntries())) {
         const t = typeOf(e.name);
+        noteLoaded(e.name);
         if (t === 'hls' || t === 'dash') addItem({ type: t, url: e.name });
         else if (t === 'direct' && (e.initiatorType === 'video' || e.initiatorType === 'audio' || !mseActive()))
           noteMedia(e.name, '', e.responseStatus);

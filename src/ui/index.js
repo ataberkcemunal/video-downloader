@@ -1,8 +1,7 @@
 import { IS_TOP, L, W } from '../core/env.js';
-import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { fmtSize, fmtTime } from '../core/util.js';
-import { srcItem } from '../items.js';
+import { pageVideos } from '../items.js';
 import { scanDom, scanLinks } from '../scan.js';
 import { h, icon, visibleRect } from './dom.js';
 import { CSS } from './styles.js';
@@ -189,10 +188,7 @@ export const ui = {
     this.cards.get(v)?.scrollIntoView({ block: 'nearest' });
     (this.cards.get(v)?.go || this.top.lastChild).focus({ preventScroll: true }); // klavyeyle doğrudan kullanılabilsin
   },
-  pageVideos: () =>
-    media().filter(
-      (v) => v.localName === 'video' && v.isConnected && (v.readyState > 0 || v.currentSrc || v.src || v.srcObject || srcItem(v)),
-    ),
+  pageVideos,
   /** Videoyu (ya da içinde bulunduğu iframe'i) sayfada çerçeveler. */
   highlight(el, ms) {
     clearTimeout(this.markTimer);

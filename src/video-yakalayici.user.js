@@ -2,7 +2,7 @@
 // @name         Video Yakalayıcı
 // @name:en      Video Downloader
 // @namespace    video-yakalayici
-// @version      1.7.1
+// @version      1.8.0
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -124,6 +124,8 @@
   // Disk hedefi: kullanıcının seçtiği dosyaya akıtır, bellek kullanmaz.
   class FileSink {
     w = null;
+    /** Yarım kalan indirmenin boş dosyasını siler */
+    drop = async () => {};
     pos = 0;
     static async pick(name) {
       const ext = name.split('.').pop();
@@ -133,6 +135,24 @@
       });
       const s = new FileSink();
       s.w = await handle.createWritable();
+      return s;
+    }
+    /** Seçilen klasöre yazar; aynı adlı dosyanın üstüne yazmaz, adı numaralar. */
+    static async into(dir, name) {
+      const [, base, ext] = /^(.*?)(\.[^.]+)?$/.exec(name);
+      let free = name;
+      for (let i = 1; ; i++) {
+        try {
+          await dir.getFileHandle(free);
+        } catch (e) {
+          if (e.name === 'NotFoundError') break;
+          if (e.name !== 'TypeMismatchError') throw e; // aynı adlı klasör değilse izin sorunudur
+        }
+        free = `${base} (${i})${ext || ''}`;
+      }
+      const s = new FileSink();
+      s.w = await (await dir.getFileHandle(free, { create: true })).createWritable();
+      s.drop = () => dir.removeEntry(free);
       return s;
     }
     async write(u8) {
@@ -148,6 +168,7 @@
     async abort() {
       try {
         await this.w.abort();
+        await this.drop();
       } catch {
         /* zaten kapalı */
       }
@@ -577,7 +598,16 @@
    */
   const view = { changed() {}, toast(_message) {}, say(_message) {}, forget(_key) {} };
 
-  const DEFAULTS = { threads: 6, askWhere: false, mse: true, mseLimitMB: 1024, notify: true, disabled: [] };
+  const DEFAULTS = {
+    threads: 6,
+    askWhere: false,
+    mse: true,
+    mseLimitMB: 1024,
+    notify: true,
+    audioLang: '',
+    subLang: '',
+    disabled: [],
+  };
   const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
 
   function clampSetting(k, value) {
@@ -619,6 +649,8 @@
     /** Canlı yayın ya da gerçek zamanlı kayıt: bitişine kullanıcı karar verir. */
     live = false;
     stopped = false;
+    /** Videoya eşlik eden dosya: ağ hatasında kullanıcıyı beklemez, başarısız sayılır. */
+    side = false;
     /** Kullanıcı bitirmeden yayın kesildi; kayıt kendiliğinden tamamlandı. */
     cut = false;
     started = Date.now();
@@ -727,6 +759,7 @@
             await Promise.race([sleep(400 * 2 ** i), this.stopP]);
             continue;
           }
+          if (this.side) throw e;
           this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
           i = -1;
         }
@@ -2533,6 +2566,46 @@
     await sink.close(name, mimeOf(name.split('.').pop()));
   }
 
+  const languageIn = (code, locale) => {
+    try {
+      return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || '';
+    } catch {
+      return '';
+    }
+  };
+  /** Dil kodunun arayüz dilindeki adı; kod tanınmıyorsa boş. */
+  const langName = (code) => {
+    const ui = L('tr', 'en'),
+      n = /^(und|mul|zxx|mis)$/i.test(code) ? '' : languageIn(code, ui);
+    return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
+  };
+  const NAMED = 'tr en de fr es pt it nl pl sv da no fi cs hu ro id vi ru uk bg ar fa he el hi th ja ko zh'.split(' ');
+  /** Sözcükler arasında İngilizcesi ya da kendi dilindeki adı geçen dil: "Turkish", "Türkçe" */
+  const langFromWords = (words) => {
+    const low = words.map((w) => w.toLowerCase());
+    return NAMED.find((c) => [languageIn(c, 'en'), languageIn(c, c)].some((n) => low.includes(n.toLowerCase()))) || '';
+  };
+  /** Ses ya da altyazı izinin görünen adı. */
+  const trackLabel = (x, fallback) => {
+    const name = (x.name || '').trim(),
+      lang = x.lang || langFromWords([name]),
+      n = langName(lang);
+    // Ad yalnızca dili yineliyorsa ("English", "en") dili arayüzün dilinde yaz; "English (CC)" gibi adlar kalsın.
+    const same = [lang, languageIn(lang, 'en'), languageIn(lang, lang)].some((y) => y && y.toLowerCase() === name.toLowerCase());
+    return (name && !(n && same) ? name : n) || x.lang || fallback;
+  };
+  /** İzin sonraki videolarda aranacak dili; bilinmiyorsa adı ("Original Audio"). */
+  const trackKey = (x) => (langName(x.lang) ? x.lang : langFromWords([(x.name || '').trim()]) || (x.name || '').trim());
+  /** Hatırlanan dile uyan izin sırası: önce birebir (pt-BR), sonra aynı dil (pt). Yoksa -1. */
+  const findTrack = (list, key) => {
+    if (!key) return -1;
+    const keys = list.map((x) => trackKey(x).toLowerCase()),
+      k = key.toLowerCase(),
+      base = (s) => (langName(s) ? s.split(/[-_]/)[0] : s);
+    const exact = keys.indexOf(k);
+    return exact >= 0 ? exact : keys.findIndex((x) => x && base(x) === base(k));
+  };
+
   /*
    * iframe'deki betik bulduğu adresi üst sayfadaki betiğe postMessage ile iletir. Mesajı sayfaların
    * kendisi de görür; bu yüzden içerik, yalnızca betiğin deposundaki anahtarla AES-GCM ile mühürlenir:
@@ -2967,7 +3040,7 @@
       referer: location.href,
       at: Date.now(),
       opt: 0,
-      aud: 0,
+      aud: null, // elle seçilen ses izi
       ...x,
     };
     items.set(key, it);
@@ -3031,9 +3104,7 @@
             Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
             it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
           }
-          const auds = it.mpd
-            ? it.mpd.audios.map((a) => ({ ...a, name: [a.lang, `${Math.round(a.bw / 1000)} kbps`].filter(Boolean).join(' · ') }))
-            : null;
+          const auds = it.mpd ? it.mpd.audios.map((a) => ({ ...a, rate: `${Math.round(a.bw / 1000)} kbps` })) : null;
           if (auds) it.audios = auds;
           if (it.mpd || it.master?.audios.length || it.type === 'hls')
             it.opts.push({ audioOnly: true, label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
@@ -3060,6 +3131,31 @@
     return it.master.audios.filter((a) => a.group === g).sort((a, b) => b.def - a.def);
   };
 
+  /** Son yüklenen adresler; oynatıcı yalnızca çaldığı sesin parçalarını indirir. */
+  const loaded = new Map();
+  function noteLoaded(url) {
+    const key = url.split('#')[0];
+    loaded.delete(key);
+    loaded.set(key, nextId());
+    if (loaded.size > 600) loaded.delete(loaded.keys().next().value);
+  }
+  /** Ses izinin sırası: elle seçilen, son seçilen dil, oynatıcıda çalan, sitenin varsayılanı. */
+  function pickAudio(it, auds = audiosFor(it)) {
+    if (auds[it.aud]) return it.aud;
+    const known = findTrack(auds, settings.audioLang);
+    if (known >= 0) return known;
+    const last = auds.map((a) =>
+      (a.url ? [a.url] : (a.segs || []).map((s) => s.url)).reduce((m, u) => Math.max(m, loaded.get(u?.split('#')[0]) || 0), 0),
+    );
+    const at = last.reduce((m, x) => Math.max(m, x), 0);
+    return at ? last.indexOf(at) : 0;
+  }
+  function chooseAudio(it, i) {
+    const a = audiosFor(it)[i];
+    it.aud = i;
+    if (a && trackKey(a)) saveSetting({ audioLang: trackKey(a) });
+  }
+
   async function hlsSource(key, url, accept, referer) {
     const pl = parseM3U8(await getText(url, { referer }), url);
     if (pl.drm) throw new DrmError();
@@ -3068,7 +3164,7 @@
   async function buildSources(it) {
     const o = it.opts[it.opt],
       auds = audiosFor(it),
-      a = auds[it.aud] || auds[0];
+      a = auds[pickAudio(it, auds)];
     const V = new Set(['video']),
       A = new Set(['audio']),
       AV = new Set(['video', 'audio']);
@@ -3107,6 +3203,10 @@
     return c.length === 1 && media().filter((x) => fits(c[0], x)).length === 1 ? c[0] : null;
   }
   const itemOf = (v) => srcItem(v) || streamItem(v);
+  const pageVideos = () =>
+    media().filter(
+      (v) => v.localName === 'video' && v.isConnected && (v.readyState > 0 || v.currentSrc || v.src || v.srcObject || srcItem(v)),
+    );
   function videoOf(it) {
     if (it.type === 'mse') return it.video();
     if (it.type === 'record') return it.el;
@@ -3782,20 +3882,6 @@
   const SUB_EXT = /^(vtt|srt|ttml|dfxp)$/;
   const NOT_SUBS = /thumb|sprite|storyboard|chapter|preview/i;
 
-  // ── Adları ──
-  const languageIn = (code, locale) => {
-    try {
-      return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || '';
-    } catch {
-      return '';
-    }
-  };
-  const langName = (code) => {
-    const ui = L('tr', 'en'),
-      n = languageIn(code, ui);
-    return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
-  };
-  const NAMED = 'tr en de fr es pt it nl pl sv da no fi cs hu ro id vi ru uk bg ar fa he el hi th ja ko zh'.split(' ');
   /** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
   function langOf(url) {
     let u;
@@ -3812,12 +3898,12 @@
     const code = m?.[1].replace('_', '-');
     if (code && langName(code)) return code;
     // Dil adı açık yazılmış: Turkish.vtt, film_english_1.srt
-    const words = decodeName(u.pathname)
-      .split('/')
-      .pop()
-      .toLowerCase()
-      .split(/[^\p{L}]+/u);
-    return NAMED.find((c) => [languageIn(c, 'en'), languageIn(c, c)].some((n) => words.includes(n.toLowerCase()))) || '';
+    return langFromWords(
+      decodeName(u.pathname)
+        .split('/')
+        .pop()
+        .split(/[^\p{L}]+/u),
+    );
   }
   const decodeName = (s) => {
     try {
@@ -3827,11 +3913,7 @@
     }
   };
   const subLabel = (s) => {
-    const n = langName(s.lang),
-      name = (s.name || '').trim();
-    // Ad yalnızca dili yineliyorsa ("English", "en") dili arayüzün dilinde yaz; "English (CC)" gibi adlar kalsın.
-    const same = [s.lang, languageIn(s.lang, 'en'), languageIn(s.lang, s.lang)].some((x) => x && x.toLowerCase() === name.toLowerCase());
-    const full = (name && !(n && same) ? name : n) || s.lang || L('Altyazı', 'Subtitle');
+    const full = trackLabel(s, L('Altyazı', 'Subtitle'));
     return full + (s.forced && !/forced|zorunlu/i.test(full) ? L(' (zorunlu)', ' (forced)') : '');
   };
 
@@ -3896,28 +3978,44 @@
   }
   /** Okunan dosyalardan öğrenilenler: adres → { lang, text } */
   const learned = new Map();
-  /** Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler. */
+  const reading = new Map();
+  /** Dili ancak dosya okununca anlaşılacak altyazı */
+  const unread = (s) => !s.lang && !s.name && !s.segs && !s.hls && !learned.has(s.key);
+  /**
+   * Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler.
+   * Sonuçlar birlikte açıklanır: açık seçim kutusu her dosyada yeniden kurulmasın.
+   */
   function identify(subs, referer) {
-    for (const s of subs) {
-      if (s.lang || s.name || s.segs || s.hls || learned.has(s.key)) continue;
-      const info = { lang: '', text: '' };
-      learned.set(s.key, info);
-      (async () => {
-        try {
-          const local = /^(blob|data):/.test(s.url);
-          const text =
-            s.text ||
-            decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
-          const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
-          if (!cues.length || isThumbs(cues)) rejected.add(s.key);
-          info.text = cues.map((c) => c.text).join('\n');
-          info.lang = detectLanguage(info.text);
-        } catch {
-          /* okunamadı; dosya adıyla gösterilir */
-        }
+    const fresh = subs.filter((s) => unread(s) && !reading.has(s.key));
+    const read = async (s) => {
+      const info = { lang: '', text: '', bad: false };
+      try {
+        const local = /^(blob|data):/.test(s.url);
+        const text =
+          s.text ||
+          decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
+        const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
+        info.bad = !cues.length || isThumbs(cues);
+        info.text = cues.map((c) => c.text).join('\n');
+        info.lang = detectLanguage(info.text);
+      } catch {
+        /* okunamadı; dosya adıyla gösterilir */
+      }
+      return info;
+    };
+    if (fresh.length) {
+      const all = Promise.all(fresh.map(read)).then((infos) => {
+        infos.forEach((info, i) => {
+          const { key } = fresh[i];
+          if (info.bad) rejected.add(key);
+          learned.set(key, info);
+          reading.delete(key);
+        });
         view.changed();
-      })();
+      });
+      for (const s of fresh) reading.set(s.key, all);
     }
+    return Promise.all(new Set(subs.map((s) => reading.get(s.key))));
   }
   /** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
   function files() {
@@ -3960,6 +4058,30 @@
     };
     return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
   }
+
+  // ── Seçim ──
+  /** Videoda elle seçilen altyazı. Dil ayarlarda da hatırlanır; bu kayıt aynı dildeki seçenekleri ayırır. */
+  const chosen = new WeakMap();
+  /** Seçili altyazının anahtarı; `all` hepsi, boş ise hiçbiri. */
+  function subChoice(list, v) {
+    const key = v && chosen.get(v);
+    if (key && list.some((s) => s.key === key)) return key;
+    if (settings.subLang === 'all') return list.length > 1 ? 'all' : list[0]?.key || '';
+    const full = list.filter((s) => !s.forced),
+      from = findTrack(full, settings.subLang) >= 0 ? full : list;
+    return from[findTrack(from, settings.subLang)]?.key || '';
+  }
+  function chooseSub(list, v, key) {
+    const s = list.find((x) => x.key === key);
+    if (s) chosen.set(v, key);
+    else chosen.delete(v);
+    // Dili bilinmeyen altyazı yalnızca bu video için seçilir.
+    if (!s || trackKey(s)) saveSetting({ subLang: s ? trackKey(s) : key });
+  }
+  const pickSubs = (list, v) => {
+    const key = subChoice(list, v);
+    return key === 'all' ? list : list.filter((s) => s.key === key);
+  };
 
   // ── İndirme ──
   /** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */
@@ -4115,6 +4237,7 @@
       new PerformanceObserver((l) => {
         for (const e of /** @type {PerformanceResourceTiming[]} */ (l.getEntries())) {
           const t = typeOf(e.name);
+          noteLoaded(e.name);
           if (t === 'hls' || t === 'dash') addItem({ type: t, url: e.name });
           else if (t === 'direct' && (e.initiatorType === 'video' || e.initiatorType === 'audio' || !mseActive()))
             noteMedia(e.name, '', e.responseStatus);
@@ -4356,6 +4479,7 @@ button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i sma
 .i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
 label.i{cursor:pointer;align-items:center}
+.sel select{flex:0 0 66%;width:66%;min-width:0;text-overflow:ellipsis;cursor:pointer}.sel{padding-top:4px;padding-bottom:4px}label.sel:hover{background:none}
 .n{padding:4px 8px 6px;overflow-wrap:anywhere}.n.bad{color:var(--err)}
 hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
@@ -4376,26 +4500,36 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
 
   const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
   const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
-  /** Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir. */
-  async function launch(name, toDisk, run, el) {
+  const noPicker = () =>
+    view.toast(
+      L(
+        'Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.',
+        'You can’t choose a location in this frame. The file will go to your Downloads folder.',
+      ),
+    );
+  /**
+   * Her indirme bu kapıdan geçer: hedefi seçer, görevi açar, hatayı kullanıcıya gösterir.
+   * @param {string} name
+   * @param {any} toDisk false: İndirilenler, true: yeri sor, klasör tutamacı: o klasör
+   * @param {(t: Task, s: any) => Promise<any>} run
+   * @param {any} el
+   * @param {boolean} side Videoya eşlik eden dosya
+   */
+  async function launch(name, toDisk, run, el, side = false) {
     /** @type {BlobSink | FileSink} */
     let sink = new BlobSink();
     if (toDisk) {
       try {
-        sink = await FileSink.pick(name);
+        sink = toDisk === true ? await FileSink.pick(name) : await FileSink.into(toDisk, name);
       } catch (e) {
         if (e.name === 'AbortError') return;
-        view.toast(
-          L(
-            'Bu çerçevede kayıt yeri seçilemiyor; İndirilenler klasörüne kaydedilecek.',
-            'You can’t choose a location in this frame. The file will go to your Downloads folder.',
-          ),
-        );
+        noPicker();
       }
     }
     const task = new Task(name);
     task.el = el ? new WeakRef(el) : null;
-    task.retry = () => launch(name, toDisk, run, el);
+    task.side = side;
+    task.retry = () => launch(name, toDisk, run, el, side);
     view.changed();
     try {
       await run(task, sink);
@@ -4482,14 +4616,53 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
     return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
   }
-  /** Altyazıyı videoyla aynı adla kaydeder: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
-  function downloadSubtitle(sub, it, el, all = [sub]) {
-    const h = it?.opts?.[it.lastOpt ?? it.opt]?.h,
+  /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
+  function subName(sub, it, all, opt) {
+    const h = it?.opts?.[opt]?.h,
       lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
     const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
     const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
-    const name = `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
-    return launch(name, settings.askWhere, (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it), el);
+    return `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+  }
+  /** Birden çok dosya tek klasöre yazılır. Vazgeçilirse null, klasör seçilemiyorsa false. */
+  async function pickFolder() {
+    try {
+      return await W.showDirectoryPicker({ id: 'video', mode: 'readwrite', startIn: 'videos' });
+    } catch (e) {
+      if (e.name === 'AbortError') return null;
+      noPicker();
+      return false;
+    }
+  }
+  /** Altyazıları tek başına indirir; ad, inen son kaliteye göre verilir. */
+  async function downloadSubs(list, it, el, all = list, dest = undefined, opt = it?.lastOpt ?? it?.opt, side = false) {
+    if (dest === undefined) dest = settings.askWhere && list.length > 1 ? await pickFolder() : settings.askWhere;
+    if (dest === null) return undefined;
+    const failed = [];
+    let last;
+    for (const sub of list) {
+      const run = (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it);
+      last = await launch(subName(sub, it, all, opt), dest, run, side ? null : el, side || list.length > 1);
+      if (last?.status === 'err') failed.push(`${subLabel(sub)} (${last.note})`);
+      if (last?.status === 'cancel') break;
+    }
+    const names = failed.join(', ');
+    if (names && (side || list.length > 1)) view.toast(L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`));
+    return failed.length ? undefined : last;
+  }
+  /** Videoyu, menüde seçili altyazıyla birlikte indirir. Altyazının hatası videoyu durdurmaz. */
+  async function withSubs(it, v, run, opt = it?.opt) {
+    const all = () => subsFor(it, v, pageVideos().length < 2).sure;
+    if (!settings.subLang && !pickSubs(all(), v).length) return run(settings.askWhere);
+    if (all().some(unread)) await Promise.race([identify(all(), it?.referer), sleep(2500)]);
+    const list = all(),
+      want = pickSubs(list, v);
+    if (!want.length) return run(settings.askWhere);
+    const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
+    if (dest === null) return undefined;
+    const main = run(dest);
+    downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Yakalayıcı]', e));
+    return main;
   }
   /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
   function recordCapture(cap, el = cap.video()) {
@@ -4501,11 +4674,11 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       el,
     );
   }
-  function grabAll(cap, el = cap.video()) {
+  function grabAll(cap, el = cap.video(), toDisk = settings.askWhere) {
     const audio = !cap.mimes.some((m) => /^video/.test(m));
     return launch(
       `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
-      settings.askWhere,
+      toDisk,
       async (t, s) => {
         await walkCapture(t, cap);
         await downloadCapture(t, cap, s, t.title);
@@ -4517,7 +4690,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
   /** DRM korumalı olduğu anlaşılan video; üstünde düğme gösterilmez. */
   const isDrm = (v) => encrypted.has(v) || mseList.some((c) => c.drm && c.video() === v) || !!itemOf(v)?.drm;
 
-  /** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede indirir. */
+  /** Videonun üstündeki düğme: panel açmadan, o videoyu en yüksek kalitede, menüde seçili ses ve altyazıyla indirir. */
   async function quickDownload(v) {
     scanDom();
     let it = srcItem(v);
@@ -4535,8 +4708,12 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     }
     const cap = mseList.find((c) => c.bytes && c.video() === v);
     if (it?.drm || isDrm(v)) return view.toast(new DrmError().message);
-    if (it) return download(it, settings.askWhere, v);
-    if (cap) return isFinite(v.duration) ? grabAll(cap, v) : recordCapture(cap, v);
+    if (settings.subLang) {
+      scanScripts();
+      if (it?.opts === undefined && /^(hls|dash)$/.test(it?.type)) await resolveItem(it);
+    }
+    if (it) return withSubs(it, v, (dest) => download(it, dest, v));
+    if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest) => grabAll(cap, v, dest)) : recordCapture(cap, v);
     const rec = recordItems.get(v);
     if (rec) {
       view.toast(
@@ -4585,22 +4762,19 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       const now = resOf(v);
       const subs = subsFor(it, v, this.pageVideos().length < 2);
       const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
-      const subRows = (list) => {
+      /** Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır. */
+      const subNames = (list) => {
         const labels = list.map(subLabel);
         return list.map((s, i) => {
-          // Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır.
           const vague = (!s.lang && !s.name) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
-          const file = vague && /^http/.test(s.url || '') ? fileOf(s.url) : '';
-          const save = this.pick(() => downloadSubtitle(s, it, v, list));
-          return this.row(labels[i], 'SRT', save, file, file && (() => file));
+          return { s, label: labels[i], file: vague && /^http/.test(s.url || '') ? fileOf(s.url) : '' };
         });
       };
-      if (this.view === 'subs') {
-        identify(subs.sure, it?.referer);
-        this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
-        this.refresh(el);
-        return;
-      }
+      const subRows = (list) =>
+        subNames(list).map(({ s, label, file }) => {
+          const save = this.pick(() => downloadSubs([s], it, v, list));
+          return this.row(label, 'SRT', save, file, file && (() => file));
+        });
       if (this.view === 'more') {
         identify(subs.maybe, it?.referer);
         this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
@@ -4612,7 +4786,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
             this.row(
               L('Oynatıcı akışından indir', 'Download player stream'),
               now,
-              this.pick(() => grabAll(cap, v)),
+              this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
               L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
               whole(cap, v),
             ),
@@ -4638,14 +4812,60 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         this.refresh(el);
         return;
       }
-      const auds = it?.opts ? audiosFor(it) : [];
+      identify(subs.sure, it?.referer);
+      const auds = it?.opts ? audiosFor(it) : [],
+        aud = pickAudio(it || {}, auds),
+        picked = subChoice(subs.sure, v);
       this.fill(
         el,
-        ['main', it?.key, it?.state, it?.size, it?.drm, cap?.key, cap?.drm, !!rec, busy, now, isFinite(v.duration), subSig(subs.sure)].join(
-          '|',
-        ),
+        [
+          'main',
+          it?.key,
+          it?.state,
+          it?.size,
+          it?.drm,
+          cap?.key,
+          cap?.drm,
+          !!rec,
+          busy,
+          now,
+          isFinite(v.duration),
+          subSig(subs.sure),
+          aud,
+          picked,
+        ].join('|'),
         () => {
           const out = [];
+          // Seçimler, onları kullanan indirme satırlarının üstünde durur.
+          if (!it?.drm && !cap?.drm) {
+            const name = (a) => join(trackLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
+            if (auds.length > 1)
+              out.push(
+                this.choice(
+                  L('Ses', 'Audio'),
+                  auds.map((a, i) => [String(i), name(a)]),
+                  String(aud),
+                  (i) => chooseAudio(it, +i),
+                ),
+              );
+            if (subs.sure.length)
+              out.push(
+                this.choice(
+                  L('Altyazı', 'Subtitles'),
+                  [
+                    ['', L('Yok', 'None')],
+                    ...subNames(subs.sure).map(({ s, label, file }) => [s.key, join(label, file)]),
+                    subs.sure.length > 1 && ['all', L('Tümü', 'All')],
+                  ].filter(Boolean),
+                  picked,
+                  (key) => {
+                    chooseSub(subs.sure, v, key);
+                    this.render();
+                  },
+                ),
+              );
+            if (out.length) out.push(h('hr', {}));
+          }
           if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
           else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
           else if (busy) out.push(this.note(L('Kaliteler okunuyor…', 'Loading qualities…')));
@@ -4654,7 +4874,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
               this.row(
                 L('Şu anki kalite', 'Current quality'),
                 now,
-                this.pick(() => grabAll(cap, v)),
+                this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
                 L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
                 whole(cap, v),
               ),
@@ -4692,24 +4912,14 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
                 ),
               ),
             );
-          if (auds.length > 1)
+          if (picked && !it?.drm && !cap?.drm)
             out.push(
-              h(
-                'div',
-                { className: 'i' },
-                h(
-                  'select',
-                  {
-                    'aria-label': L('Ses izi', 'Audio track'),
-                    onchange: (e) => {
-                      it.aud = +e.target.value;
-                    },
-                  },
-                  auds.map((a, i) => h('option', { value: i, selected: i === it.aud }, L(`Ses: ${a.name}`, `Audio: ${a.name}`))),
-                ),
+              this.row(
+                L('Yalnızca altyazı', 'Subtitles only'),
+                picked === 'all' ? `${subs.sure.length} SRT` : 'SRT',
+                this.pick(() => downloadSubs(pickSubs(subs.sure, v), it, v, subs.sure)),
               ),
             );
-          if (subs.sure.length) out.push(this.row(L('Altyazılar', 'Subtitles'), `${subs.sure.length} ›`, go('subs')));
           out.push(
             h('hr', {}),
             this.check(
@@ -5290,10 +5500,13 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     /** İmza değişmediyse içerik yeniden kurulmaz; açık seçim kutusu ve odak korunur. */
     fill(el, sig, build) {
       if (el._sig === sig) return;
-      const focused = el.contains(el.getRootNode().activeElement);
+      const active = el.getRootNode().activeElement,
+        focused = el.contains(active),
+        name = focused && active.getAttribute('aria-label');
       el._sig = sig;
       el.replaceChildren(...build().flat().filter(Boolean));
-      if (focused) el.querySelector('button,select,input')?.focus({ preventScroll: true });
+      const next = [...el.querySelectorAll('button,select,input')];
+      if (focused) (next.find((x) => name && x.getAttribute('aria-label') === name) || next[0])?.focus({ preventScroll: true });
     },
     /** Beklenmeyen hata sessizce kaybolmasın: kullanıcıya göster, ayrıntıyı konsola yaz. */
     async guard(run) {
@@ -5331,7 +5544,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           this.row(
             isLive(it) && !isFinite(v.duration) ? L('Canlı yayını kaydet', 'Record live stream') : L('Özgün dosya', 'Original file'),
             [now, extOf(it.url || '').toUpperCase(), fmtSize(it.size)].filter(Boolean).join(' · '),
-            this.pick(() => download(it, settings.askWhere, v)),
+            this.pick(() => withSubs(it, v, (dest) => download(it, dest, v))),
           ),
         ];
       const best = new Set(),
@@ -5345,7 +5558,11 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           name,
           // Manifest çözünürlük vermiyorsa ve tek kalite varsa oynayan görüntü odur.
           [single && !o.audioOnly && !o.h && now, ...(it.live ? [L('canlı', 'live')] : rest)].filter(Boolean).join(' · '),
-          this.pick(() => download({ ...it, opt: i }, settings.askWhere, v)),
+          this.pick(() =>
+            o.audioOnly
+              ? download({ ...it, opt: i }, settings.askWhere, v)
+              : withSubs(it, v, (dest) => download({ ...it, opt: i }, dest, v), i),
+          ),
         );
       });
     },
@@ -5472,6 +5689,15 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           () => L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
         ),
       ];
+    },
+    /** Etiketli seçim kutusu; `list`: [değer, metin] çiftleri */
+    choice(label, list, value, onpick) {
+      const box = h(
+        'select',
+        { 'aria-label': label, onchange: (e) => onpick(e.target.value) },
+        list.map(([k, text]) => h('option', { value: k, selected: k === value }, text)),
+      );
+      return h('label', { className: 'i sel' }, h('b', {}, label), box);
     },
     check(k, label, title, detail) {
       return h(
@@ -5660,10 +5886,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       this.cards.get(v)?.scrollIntoView({ block: 'nearest' });
       (this.cards.get(v)?.go || this.top.lastChild).focus({ preventScroll: true }); // klavyeyle doğrudan kullanılabilsin
     },
-    pageVideos: () =>
-      media().filter(
-        (v) => v.localName === 'video' && v.isConnected && (v.readyState > 0 || v.currentSrc || v.src || v.srcObject || srcItem(v)),
-      ),
+    pageVideos,
     /** Videoyu (ya da içinde bulunduğu iframe'i) sayfada çerçeveler. */
     highlight(el, ms) {
       clearTimeout(this.markTimer);

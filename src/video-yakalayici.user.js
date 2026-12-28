@@ -3534,6 +3534,58 @@
     await sink.close(name, mimeOf(name.split('.').pop()));
   }
 
+  // Altyazının dilini metninden tanır: önce yazı sistemi, Latin harflilerde sık geçen sözcükler.
+
+  /** @type {[string, RegExp][]} */
+  const SCRIPTS = [
+    ['ja', /[\u3040-\u30ff]/g],
+    ['ko', /[\uac00-\ud7af]/g],
+    ['zh', /[\u4e00-\u9fff]/g],
+    ['th', /[\u0e00-\u0e7f]/g],
+    ['he', /[\u0590-\u05ff]/g],
+    ['el', /[\u0370-\u03ff]/g],
+    ['hi', /[\u0900-\u097f]/g],
+    ['ar', /[\u0600-\u06ff]/g],
+    ['ru', /[\u0400-\u04ff]/g],
+  ];
+  const WORDS = Object.entries({
+    tr: 'bir bu ve ne için ben sen değil çok ama var yok mi mı evet hayır beni seni bana sana gibi daha şey o da de',
+    en: 'the you and to of it that is what this have not are your we for with was be do my no me',
+    de: 'ich sie das ist du nicht die und es der wir was zu ein er in mir mit ja den wie auf',
+    fr: "je vous de est pas le la les et un que tu il ce une qui nous dans c'est pour des mais",
+    es: 'que de no la el es y en lo un por qué me una te los se con para mi está',
+    pt: 'que não de um é para eu se me uma está com do por você ele bem isso mas os',
+    it: 'che non di è la il un per sono mi ho si ma cosa lo una ti con ha come',
+    nl: 'ik je het de is dat een niet en van wat we in ze hij op te zijn er maar',
+    pl: 'nie to się w na że jest i do co z jak tak mnie ale ja za czy',
+    sv: 'jag det är du inte att en och har vi på i för som han vad den med',
+    da: 'jeg det er du ikke at en og har vi på til den der hvad af mig',
+    no: 'jeg det er du ikke å en og har vi på til som hva av meg deg',
+    fi: 'on ei se ja hän että mitä minä en sinä olen ole mutta oli kun nyt',
+    cs: 'je to se na že jsem ne co jak si ale tak já jsi v by jsme',
+    hu: 'a az nem hogy és egy van ez is de meg mi csak igen én mit',
+    ro: 'nu să și o de la în ce este că a un pe am mai cu',
+    id: 'yang aku tidak kau ini itu dan kita apa di akan ada untuk dia saya',
+    vi: 'không tôi là anh có một và của cô em đi cho ta người gì',
+  }).map(([code, list]) => /** @type {[string, Set<string>]} */ ([code, new Set(list.split(' '))]));
+
+  /** Emin olunamazsa boş döner: yanlış dil yazmaktansa dosya adı gösterilir. */
+  function detectLanguage(text) {
+    const s = text.replace(/<[^>]+>/g, ' ').slice(0, 40000),
+      letters = (s.match(/\p{L}/gu) || []).length;
+    if (letters < 20) return '';
+    const count = (re) => (s.match(re) || []).length;
+    // Japonca Çince karakter de kullanır; kana oranı düşük olsa da ayırt edicidir.
+    if (count(SCRIPTS[0][1]) > letters * 0.1) return 'ja';
+    const script = SCRIPTS.find(([, re]) => count(re) > letters * 0.5)?.[0];
+    if (script === 'ar') return count(/[پچژگ]/g) > letters * 0.01 ? 'fa' : 'ar';
+    if (script === 'ru') return count(/[іїє]/gi) > letters * 0.01 ? 'uk' : count(/[ыэ]/gi) ? 'ru' : 'bg';
+    if (script) return script;
+    const words = s.toLowerCase().match(/[\p{L}']+/gu) || [];
+    const [a, b] = WORDS.map(([code, set]) => ({ code, n: words.filter((w) => set.has(w)).length })).sort((x, y) => y.n - x.n);
+    return a.n >= 5 && a.n > words.length * 0.08 && a.n > b.n * 1.15 ? a.code : '';
+  }
+
   // Altyazı biçimlerini (WebVTT, SRT, TTML, MP4 içinde wvtt/stpp) ortak satırlara çevirir: { start, end, text }, saniye.
 
   const TIME = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})/;
@@ -3743,6 +3795,7 @@
       n = languageIn(code, ui);
     return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
   };
+  const NAMED = 'tr en de fr es pt it nl pl sv da no fi cs hu ro id vi ru uk bg ar fa he el hi th ja ko zh'.split(' ');
   /** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
   function langOf(url) {
     let u;
@@ -3757,7 +3810,14 @@
     }
     const m = /(?:^|[._\-\s/])([a-z]{2,3}(?:[-_][A-Z]{2}|-[A-Z][a-z]{3})?)$/.exec(decodeName(u.pathname).replace(/\.[^.]+$/, ''));
     const code = m?.[1].replace('_', '-');
-    return code && langName(code) ? code : '';
+    if (code && langName(code)) return code;
+    // Dil adı açık yazılmış: Turkish.vtt, film_english_1.srt
+    const words = decodeName(u.pathname)
+      .split('/')
+      .pop()
+      .toLowerCase()
+      .split(/[^\p{L}]+/u);
+    return NAMED.find((c) => [languageIn(c, 'en'), languageIn(c, c)].some((n) => words.includes(n.toLowerCase()))) || '';
   }
   const decodeName = (s) => {
     try {
@@ -3826,8 +3886,37 @@
       const field = (k) => new RegExp(`["']?\\b(?:${k})["']?\\s*:\\s*["']([^"']{1,60})["']`, 'i').exec(near)?.[1] || '';
       if (/thumbnail|chapter|metadata/i.test(field('kind'))) continue;
       const text = (s) => s.replace(/\\u([\da-f]{4})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
-      const lang = field('srclang|language|lang|languageCode|locale');
-      addSub({ url: absUrl(m[1]), name: text(field('label|name|title')), lang: langName(lang) ? lang : '' });
+      const lang = field('srclang|language|lang|languageCode|language_code|langCode|lang_code|locale');
+      addSub({
+        url: absUrl(m[1]),
+        name: text(field('label|name|title|languageName|language_name|langName|displayName|display_name')),
+        lang: langName(lang) ? lang : '',
+      });
+    }
+  }
+  /** Okunan dosyalardan öğrenilenler: adres → { lang, text } */
+  const learned = new Map();
+  /** Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler. */
+  function identify(subs, referer) {
+    for (const s of subs) {
+      if (s.lang || s.name || s.segs || s.hls || learned.has(s.key)) continue;
+      const info = { lang: '', text: '' };
+      learned.set(s.key, info);
+      (async () => {
+        try {
+          const local = /^(blob|data):/.test(s.url);
+          const text =
+            s.text ||
+            decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
+          const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
+          if (!cues.length || isThumbs(cues)) rejected.add(s.key);
+          info.text = cues.map((c) => c.text).join('\n');
+          info.lang = detectLanguage(info.text);
+        } catch {
+          /* okunamadı; dosya adıyla gösterilir */
+        }
+        view.changed();
+      })();
     }
   }
   /** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
@@ -3859,11 +3948,15 @@
     const mine = (navigator.languages || []).map((l) => l.slice(0, 2).toLowerCase());
     const rank = (s) => {
       const i = mine.indexOf((s.lang || '').slice(0, 2).toLowerCase());
-      return i < 0 ? 99 : i;
+      return i >= 0 ? i : s.lang || s.name ? 99 : 100; // dili bilinmeyenler en sonda
     };
     const sort = (list) => {
       const seen = new Set();
-      return list.filter((s) => !seen.has(s.key) && seen.add(s.key)).sort((a, b) => rank(a) - rank(b));
+      const fresh = (x) => !seen.has(x) && !!seen.add(x);
+      return list
+        .filter((s) => !rejected.has(s.key) && fresh(s.key) && (!learned.get(s.key)?.text || fresh(learned.get(s.key).text)))
+        .map((s) => (s.lang || !learned.get(s.key)?.lang ? s : { ...s, lang: learned.get(s.key).lang }))
+        .sort((a, b) => rank(a) - rank(b));
     };
     return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
   }
@@ -4258,7 +4351,7 @@ svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-wi
 .i{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 8px;border-radius:7px;text-align:left}
 .i b{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .i small,.n{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
-.i small{white-space:nowrap}.i .d{white-space:normal}
+.i small{white-space:nowrap}.i .d{white-space:normal;overflow-wrap:anywhere}
 button.i{flex-wrap:wrap;row-gap:0}button.i b{flex:1 0 auto;max-width:100%}.i small:empty{display:none}
 .i:has(.d:not(:empty)){flex-wrap:wrap;row-gap:0}.i .d{flex-basis:100%}.i .d:empty{display:none}
 button.i:hover,label.i:hover{background:var(--hov)}
@@ -4492,19 +4585,24 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       const now = resOf(v);
       const subs = subsFor(it, v, this.pageVideos().length < 2);
       const subSig = (list) => list.map((s) => s.key + s.name + s.lang).join();
-      const subRows = (list) =>
-        list.map((s) =>
-          this.row(
-            subLabel(s),
-            'SRT',
-            this.pick(() => downloadSubtitle(s, it, v, list)),
-          ),
-        );
+      const subRows = (list) => {
+        const labels = list.map(subLabel);
+        return list.map((s, i) => {
+          // Dili bilinmeyen ya da adı yinelenen altyazılar dosya adıyla ayrılır.
+          const vague = (!s.lang && !s.name) || labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
+          const file = vague && /^http/.test(s.url || '') ? fileOf(s.url) : '';
+          const save = this.pick(() => downloadSubtitle(s, it, v, list));
+          return this.row(labels[i], 'SRT', save, file, file && (() => file));
+        });
+      };
       if (this.view === 'subs') {
+        identify(subs.sure, it?.referer);
         this.fill(el, `subs${subSig(subs.sure)}`, () => [this.row(L('‹ Geri', '‹ Back'), '', go('main')), ...subRows(subs.sure)]);
+        this.refresh(el);
         return;
       }
       if (this.view === 'more') {
+        identify(subs.maybe, it?.referer);
         this.fill(el, ['more', it?.key, cap?.key, maybe.length, !!rec, now, isFinite(v.duration), subSig(subs.maybe)].join('|'), () => [
           this.row(L('‹ Geri', '‹ Back'), '', go('main')),
           ...(it?.url ? this.links(it) : []),

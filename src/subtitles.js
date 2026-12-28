@@ -1,12 +1,13 @@
 import { L, nativeFetch } from './core/env.js';
-import { getText } from './core/net.js';
+import { getText, request } from './core/net.js';
 import { mimeOf } from './core/sinks.js';
 import { pool } from './core/tasks.js';
 import { absUrl, extOf, isHttp } from './core/util.js';
 import { view } from './core/view.js';
 import { decrypt, probeStart } from './download.js';
 import { parseM3U8 } from './manifest/m3u8.js';
-import { CueReader, isSubtitle, isThumbs, joinCues, parseText, toSrt, wrapTicks } from './media/cues.js';
+import { detectLanguage } from './media/language.js';
+import { CueReader, decodeText, isSubtitle, isThumbs, joinCues, parseText, toSrt, wrapTicks } from './media/cues.js';
 
 /**
  * Altyazı kaydı: { key, lang, name, forced, url | segs | text, hls }
@@ -28,6 +29,7 @@ export const langName = (code) => {
     n = languageIn(code, ui);
   return n.charAt(0).toLocaleUpperCase(ui) + n.slice(1);
 };
+const NAMED = 'tr en de fr es pt it nl pl sv da no fi cs hu ro id vi ru uk bg ar fa he el hi th ja ko zh'.split(' ');
 /** Dosya adından dil: film.tr.vtt, subs/en-US.srt, ?lang=de */
 export function langOf(url) {
   let u;
@@ -42,7 +44,14 @@ export function langOf(url) {
   }
   const m = /(?:^|[._\-\s/])([a-z]{2,3}(?:[-_][A-Z]{2}|-[A-Z][a-z]{3})?)$/.exec(decodeName(u.pathname).replace(/\.[^.]+$/, ''));
   const code = m?.[1].replace('_', '-');
-  return code && langName(code) ? code : '';
+  if (code && langName(code)) return code;
+  // Dil adı açık yazılmış: Turkish.vtt, film_english_1.srt
+  const words = decodeName(u.pathname)
+    .split('/')
+    .pop()
+    .toLowerCase()
+    .split(/[^\p{L}]+/u);
+  return NAMED.find((c) => [languageIn(c, 'en'), languageIn(c, c)].some((n) => words.includes(n.toLowerCase()))) || '';
 }
 const decodeName = (s) => {
   try {
@@ -111,8 +120,37 @@ export function scanSubs(flat) {
     const field = (k) => new RegExp(`["']?\\b(?:${k})["']?\\s*:\\s*["']([^"']{1,60})["']`, 'i').exec(near)?.[1] || '';
     if (/thumbnail|chapter|metadata/i.test(field('kind'))) continue;
     const text = (s) => s.replace(/\\u([\da-f]{4})/gi, (_, x) => String.fromCharCode(parseInt(x, 16)));
-    const lang = field('srclang|language|lang|languageCode|locale');
-    addSub({ url: absUrl(m[1]), name: text(field('label|name|title')), lang: langName(lang) ? lang : '' });
+    const lang = field('srclang|language|lang|languageCode|language_code|langCode|lang_code|locale');
+    addSub({
+      url: absUrl(m[1]),
+      name: text(field('label|name|title|languageName|language_name|langName|displayName|display_name')),
+      lang: langName(lang) ? lang : '',
+    });
+  }
+}
+/** Okunan dosyalardan öğrenilenler: adres → { lang, text } */
+const learned = new Map();
+/** Adı ve dili bilinmeyen altyazıları okuyup dillerini metinden tanır; altyazı olmayanları ve kopyaları eler. */
+export function identify(subs, referer) {
+  for (const s of subs) {
+    if (s.lang || s.name || s.segs || s.hls || learned.has(s.key)) continue;
+    const info = { lang: '', text: '' };
+    learned.set(s.key, info);
+    (async () => {
+      try {
+        const local = /^(blob|data):/.test(s.url);
+        const text =
+          s.text ||
+          decodeText(local ? new Uint8Array(await (await nativeFetch(s.url)).arrayBuffer()) : (await request(s.url, { referer })).data);
+        const { cues } = new CueReader('').read(new TextEncoder().encode(text), null);
+        if (!cues.length || isThumbs(cues)) rejected.add(s.key);
+        info.text = cues.map((c) => c.text).join('\n');
+        info.lang = detectLanguage(info.text);
+      } catch {
+        /* okunamadı; dosya adıyla gösterilir */
+      }
+      view.changed();
+    })();
   }
 }
 /** Yalnızca numarası değişen üç ya da daha çok adres tek altyazının parçalarıdır. */
@@ -144,11 +182,15 @@ export function subsFor(it, v, alone) {
   const mine = (navigator.languages || []).map((l) => l.slice(0, 2).toLowerCase());
   const rank = (s) => {
     const i = mine.indexOf((s.lang || '').slice(0, 2).toLowerCase());
-    return i < 0 ? 99 : i;
+    return i >= 0 ? i : s.lang || s.name ? 99 : 100; // dili bilinmeyenler en sonda
   };
   const sort = (list) => {
     const seen = new Set();
-    return list.filter((s) => !seen.has(s.key) && seen.add(s.key)).sort((a, b) => rank(a) - rank(b));
+    const fresh = (x) => !seen.has(x) && !!seen.add(x);
+    return list
+      .filter((s) => !rejected.has(s.key) && fresh(s.key) && (!learned.get(s.key)?.text || fresh(learned.get(s.key).text)))
+      .map((s) => (s.lang || !learned.get(s.key)?.lang ? s : { ...s, lang: learned.get(s.key).lang }))
+      .sort((a, b) => rank(a) - rank(b));
   };
   return alone ? { sure: sort([...own, ...rest]), maybe: [] } : { sure: sort(own), maybe: sort(rest) };
 }

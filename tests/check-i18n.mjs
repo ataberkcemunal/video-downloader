@@ -3,6 +3,7 @@ import fs from 'node:fs';
 
 const src = fs
   .readFileSync(new URL('../src/video-yakalayici.user.js', import.meta.url), 'utf8')
+  .replace(/const WORDS = [^]*?\.map\(/, '') // dil tanıma sözcükleri arayüz metni değildir
   .replace(/^\s*(\/\/|\/?\*).*$/gm, '')
   .replace(/\/\*.*?\*\//g, '')
   .replace(/\s\/\/ .*$/gm, '');

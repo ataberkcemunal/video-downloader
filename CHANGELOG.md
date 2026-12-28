@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Subtitles without a name are no longer all listed as “Subtitle”. Their language is recognized from the text, and files that still look alike show their file name.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

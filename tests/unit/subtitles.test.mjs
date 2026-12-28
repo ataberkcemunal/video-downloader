@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseM3U8 } from '../../src/manifest/m3u8.js';
 import { CueReader, decodeText, isSubtitle, joinCues, parseText, toSrt, wrapTicks } from '../../src/media/cues.js';
 import { addSub, langOf, scanSubs, sniffSub, subLabel, subsFor } from '../../src/subtitles.js';
+import { detectLanguage } from '../../src/media/language.js';
 import { subInit, subSegment, vttc, vtte } from '../pack-subs.mjs';
 
 const video = { duration: 20, querySelectorAll: () => [] };
@@ -51,6 +52,27 @@ test('language from the address', () => {
     ['https://a/film.tr.vtt', 'https://a/s/en-US.srt', 'https://a/x?lang=de', 'https://a/film.vtt', 'https://a/%E0.vtt'].map(langOf),
     ['tr', 'en-US', 'de', '', ''],
   );
+});
+test('language names in the file name', () => {
+  assert.deepEqual(['https://a/Turkish.vtt', 'https://a/film_english_1.srt', 'https://a/9f3c.vtt'].map(langOf), ['tr', 'en', '']);
+});
+test('language from the text', () => {
+  const lines = {
+    tr: 'Ben bunu bilmiyordum. Bu çok güzel bir şey ama sen neden bana söylemedin? Evet, değil mi?',
+    en: 'I do not know what you mean. This is the house that we have. Are you with me?',
+    de: 'Ich weiß nicht, was du meinst. Das ist ein Haus und wir sind mit der Frau hier.',
+    fr: 'Je ne sais pas ce que vous dites. Il est dans la maison et nous avons une idée.',
+    es: 'No sé lo que me dices. La casa es de los niños y está en el pueblo.',
+    pt: 'Eu não sei o que você está dizendo. Isso é para uma pessoa, mas ele não vem.',
+    it: 'Non so che cosa mi dici. Il cane è con la donna e sono qui per te.',
+    ru: 'Я не знаю, что ты имеешь в виду. Мы были вместе.',
+    uk: 'Я не знаю, що ти маєш на увазі. Її тут немає, і це дивно.',
+    ar: 'أنا لا أعرف ماذا تقصد يا صديقي العزيز',
+    ja: '私はあなたの言っていることが分かりませんでした。',
+    zh: '我不知道你在说什么我们应该回家去看看那个孩子现在怎么样',
+    '': 'Xyzzy plugh foo bar baz qux quux corge grault garply',
+  };
+  for (const [code, text] of Object.entries(lines)) assert.equal(detectLanguage(text), code, text);
 });
 test('labels', () => {
   assert.equal(subLabel({ lang: 'tr', name: '' }), 'Turkish');

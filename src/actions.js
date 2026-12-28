@@ -70,7 +70,7 @@ async function launch(name, toDisk, run, el, side = false) {
     task.status = e instanceof AbortedError ? 'cancel' : 'err';
     if (task.status === 'err') {
       task.note = e.message;
-      console.warn('[Video Yakalayıcı]', e);
+      console.warn('[Video Downloader]', e);
     }
   }
   task.ac.abort(); // geride kalan istekler boşuna sürmesin
@@ -257,7 +257,7 @@ export async function withSubs(it, v, run, opt = it?.opt) {
   const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
   if (dest === null) return undefined;
   const main = run(dest);
-  downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Yakalayıcı]', e));
+  downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Downloader]', e));
   return main;
 }
 /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */

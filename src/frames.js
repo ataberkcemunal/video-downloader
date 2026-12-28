@@ -7,7 +7,7 @@ import { hostOf, isHttp } from './core/util.js';
  * üst sayfa imzalı video adreslerini okuyamaz, kimse sahte kayıt gönderemez.
  * Güvensiz (HTTP) sayfalarda WebCrypto yoktur; mesajlar orada açık gider.
  */
-const TAG = '__videoYakalayici';
+const TAG = '__videoDownloader';
 let keyPromise = null;
 function sharedKey() {
   let raw = GM_getValue('frameKey', null);

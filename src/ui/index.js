@@ -237,7 +237,7 @@ export const ui = {
     this.dock.lastChild.hidden = !IS_TOP || !list.length;
     if (this.dockOpen === 'panel') {
       this.dockMenu.setAttribute('role', 'dialog');
-      this.dockMenu.setAttribute('aria-label', L('Video Yakalayıcı', 'Video Downloader'));
+      this.dockMenu.setAttribute('aria-label', 'Video Downloader');
     } else for (const a of ['role', 'aria-label']) this.dockMenu.removeAttribute(a);
     this.dockGo.setAttribute('aria-expanded', String(this.dockOpen === 'tasks'));
     this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';

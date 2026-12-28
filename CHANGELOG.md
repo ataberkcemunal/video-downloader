@@ -4,16 +4,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.9.1] - 2026-12-28
+## [1.9.2] - 2026-12-28
 
 ### Changed
-- **Put inside the video** is now on by default. If you turned it off in 1.9.0, turn it off once more.
+- **Put inside the video** is now on by default. If you turned it off before, turn it off once more.
 - “Original Audio” is shown in your language, with the audio’s language when the site gives it.
 - The download icon shows when a download is waiting for the connection.
 
 ### Fixed
 - When a site’s video addresses expire during an HLS or DASH download, they are read again and the download continues.
 - A connection that stays open without sending data is cut after 30 seconds and tried again.
+
+## [1.9.1] - 2026-12-28
+
+### Changed
+- The script is now called **Video Downloader** in every language; its Turkish name was “Video Yakalayıcı”. Tampermonkey may treat it as a new script: if both appear in the list, delete the old one. Settings may not carry over.
 
 ## [1.9.0] - 2026-12-28
 
@@ -186,7 +191,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.2...HEAD
+[1.9.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.2
 [1.9.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.1
 [1.9.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.0
 [1.8.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.8.0

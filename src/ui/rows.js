@@ -48,7 +48,7 @@ export const rows = {
       const t = await run();
       if (t?.status === 'err') this.toast(t.note);
     } catch (e) {
-      console.warn('[Video Yakalayıcı]', e);
+      console.warn('[Video Downloader]', e);
       this.toast(e.message || L('Beklenmeyen bir hata oluştu', 'Something went wrong'));
     }
   },

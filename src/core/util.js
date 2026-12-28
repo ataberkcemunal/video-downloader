@@ -11,9 +11,15 @@ export class AbortedError extends Error {
   }
 }
 export class HttpError extends Error {
-  constructor(status) {
+  /** @param {number} status 0: ağ hatası  @param {string} [retryAfter] Sunucunun istediği bekleme */
+  constructor(status, retryAfter = '') {
     super(status ? L(`Sunucu HTTP ${status} döndürdü`, `The server returned HTTP ${status}`) : L('Ağ hatası', 'Network error'));
     this.status = status;
+    const s = Number(retryAfter) || (Date.parse(retryAfter) - Date.now()) / 1000;
+    /** Sunucunun istediği bekleme (ms); en çok bir dakika */
+    this.wait = s > 0 ? Math.min(60, s) * 1000 : 0;
+    /** Kendiliğinden düzelebilecek hata: kopukluk, yoğunluk, istek sınırı */
+    this.passing = !status || [408, 425, 429].includes(status) || status >= 500;
   }
 }
 

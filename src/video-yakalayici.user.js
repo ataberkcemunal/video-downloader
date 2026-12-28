@@ -2,7 +2,7 @@
 // @name         Video Yakalayıcı
 // @name:en      Video Downloader
 // @namespace    video-yakalayici
-// @version      1.8.0
+// @version      1.9.0
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -287,9 +287,15 @@
     }
   }
   class HttpError extends Error {
-    constructor(status) {
+    /** @param {number} status 0: ağ hatası  @param {string} [retryAfter] Sunucunun istediği bekleme */
+    constructor(status, retryAfter = '') {
       super(status ? L(`Sunucu HTTP ${status} döndürdü`, `The server returned HTTP ${status}`) : L('Ağ hatası', 'Network error'));
       this.status = status;
+      const s = Number(retryAfter) || (Date.parse(retryAfter) - Date.now()) / 1000;
+      /** Sunucunun istediği bekleme (ms); en çok bir dakika */
+      this.wait = s > 0 ? Math.min(60, s) * 1000 : 0;
+      /** Kendiliğinden düzelebilecek hata: kopukluk, yoğunluk, istek sınırı */
+      this.passing = !status || [408, 425, 429].includes(status) || status >= 500;
     }
   }
 
@@ -444,7 +450,7 @@
     }
     if (!r.ok) {
       r.body?.cancel().catch(() => {});
-      throw new HttpError(r.status);
+      throw new HttpError(r.status, r.headers.get('retry-after') || '');
     }
     const headers = Object.fromEntries(r.headers);
     if (o.headOnly) {
@@ -535,7 +541,7 @@
           if (strayed(r)) return;
           live(r);
           if (reading) return;
-          if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
+          if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status, parseHeaders(r.responseHeaders)['retry-after']));
           const data = r.response ? new Uint8Array(r.response) : zeros(0);
           if (data.length > seen) o.onBytes?.(data.length - seen);
           finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
@@ -570,10 +576,30 @@
     }
     throw err;
   }
-  const getText = async (url, o) => new TextDecoder().decode((await request(url, o)).data);
+  /** Kısa süreli ağ hatasında işi birkaç kez yineler. */
+  async function retrying(run, signal, waits = [700, 2500]) {
+    for (const ms of waits) {
+      try {
+        return await run();
+      } catch (e) {
+        if (!(e instanceof HttpError) || !e.passing || signal?.aborted) throw e;
+        await sleep(Math.max(ms, Math.min(e.wait, 10000)));
+        if (signal?.aborted) throw new AbortedError();
+      }
+    }
+    return run();
+  }
+  const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => request(url, o), o.signal, o.waits)).data);
 
-  async function probe(url, referer, signal) {
-    let best = null;
+  /** Geçici hatada yineler: "parçalı iniyor mu?" sorusu cevapsız kalırsa kopan indirme sürdürülemez. */
+  const firmProbe = (url, referer, signal) =>
+    retrying(() => probe(url, referer, signal, true), signal).catch((e) => {
+      if (e instanceof HttpError) return probe(url, referer, signal);
+      throw e;
+    });
+  async function probe(url, referer, signal, strict = false) {
+    let best = null,
+      err = null;
     for (const prefer of originOf(url) === location.origin ? ['page', 'gm'] : ['gm', 'page']) {
       try {
         const r = await request(url, { prefer, range: [0, 0], headOnly: true, referer, signal });
@@ -587,8 +613,10 @@
         best = best && best.size ? best : res;
       } catch (e) {
         if (e instanceof AbortedError) throw e;
+        if (!err?.status) err = e;
       }
     }
+    if (strict && !best && err) throw err;
     return best || { ranged: false, size: 0, type: '' };
   }
 
@@ -606,6 +634,7 @@
     notify: true,
     audioLang: '',
     subLang: '',
+    embedSubs: false,
     disabled: [],
   };
   const LIMITS = { threads: [1, 16], mseLimitMB: [100, 8192] };
@@ -636,6 +665,8 @@
 
   /** @type {Task[]} */
   const tasks = [];
+  /** Kendiliğinden yeniden deneme süreleri (ms); dolunca görev duraklar. */
+  const PATIENCE = { quick: 400, passing: 10 * 60e3, denied: 60e3, side: 60e3 };
   class Task {
     /** @type {'run'|'pause'|'done'|'err'|'cancel'} */
     status = 'run';
@@ -670,14 +701,23 @@
     rescue = null;
     /** @type {HTMLElement | null} Arayüzdeki satırı */
     box = null;
+    /** Sunucu isteği sınırlarsa azaltılan paralel istek sayısı */
+    slots = Infinity;
+    slowedAt = 0;
+    /** Bu ana dek yeni istek gönderilmez */
+    coolUntil = 0;
+    /** Görevi kullanıcı değil, ağ hatası duraklattı */
+    byError = false;
+    waitNote = '';
     stopR = () => {};
-    constructor(title) {
+    /** @param {string} title @param {boolean} listed Arayüzde satırı olsun mu? */
+    constructor(title, listed = true) {
       this.title = title;
       /** @type {Promise<any>} */
       this.stopP = new Promise((r) => {
         this.stopR = () => r(undefined);
       });
-      tasks.unshift(this);
+      if (listed) tasks.unshift(this);
       view.changed();
     }
     get signal() {
@@ -694,6 +734,7 @@
       view.changed();
     }
     resume() {
+      this.byError = false;
       if (this.status === 'pause') {
         this.status = 'run';
         this.note = '';
@@ -729,10 +770,30 @@
       const a = this.log.filter((x) => t - x[0] < 4000);
       return a.length ? a.reduce((s, x) => s + x[1], 0) / Math.max(1, Math.min(4, (t - this.started) / 1000)) : 0;
     }
-    /** Yeniden denemeli istek; ısrarla başarısızsa görevi duraklatır, "Devam" ile kaldığı yerden sürer. */
+    /** Bekler; "Devam", "Bitir", iptal ya da bağlantının geri gelmesi beklemeyi keser. */
+    nap(ms) {
+      return Promise.race([sleep(ms), this.stopP, new Promise((r) => this.waiters.push(() => r(undefined)))]);
+    }
+    /** Sunucu "çok istek" dediğinde paralel isteği yarılar. Aynı anda düşen istekler bir kez sayılır. */
+    slowDown(wait) {
+      const now = Date.now();
+      this.coolUntil = Math.max(this.coolUntil, now + wait);
+      if (now - this.slowedAt < 3000) return;
+      this.slowedAt = now;
+      this.slots = Math.max(1, Math.floor(Math.min(this.slots, settings.threads) / 2));
+    }
+    /**
+     * Yeniden denemeli istek. Geçici hatada dakikalarca kendiliğinden dener; düzelmezse
+     * görevi duraklatır, "Devam" ile kaldığı yerden sürer.
+     */
     async get(url, o = {}) {
+      let since = 0;
       for (let i = 0; ; i++) {
         await this.gate();
+        while (this.coolUntil > Date.now() && !this.stopped) {
+          await this.nap(this.coolUntil - Date.now());
+          await this.gate();
+        }
         let got = 0;
         try {
           const r = await request(url, {
@@ -748,24 +809,44 @@
             if (r.data.length <= o.range[1]) throw new HttpError(0);
             r.data = r.data.subarray(o.range[0], o.range[1] + 1);
           }
+          if (this.waitNote && this.note === this.waitNote) this.note = '';
+          this.waitNote = '';
           return r.data;
         } catch (e) {
           this.bytes -= got;
           if (!(e instanceof HttpError)) throw e;
-          if (e.status === 403 || e.status === 401) delete route[originOf(url)];
+          const denied = e.status === 403 || e.status === 401;
+          if (denied) delete route[originOf(url)];
           if (o.optional && (e.status === 404 || e.status === 410)) return null;
           if (this.stopped || this.signal.aborted) throw new AbortedError();
+          if (e.status === 429 || e.status === 503) this.slowDown(e.wait);
+          const now = Date.now();
+          since ||= now;
+          const patience = Math.min(e.passing ? PATIENCE.passing : denied ? PATIENCE.denied : 0, this.side ? PATIENCE.side : Infinity);
           if (i < 4) {
-            await Promise.race([sleep(400 * 2 ** i), this.stopP]);
+            await this.nap(Math.max(e.wait, PATIENCE.quick * 2 ** i));
+            continue;
+          }
+          if (now - since < patience) {
+            this.waitNote = L(`${e.message}. Kendiliğinden yeniden deneniyor…`, `${e.message}. Retrying automatically…`);
+            if (this.status === 'run') this.note = this.waitNote;
+            view.changed();
+            await this.nap(Math.max(e.wait, Math.min(30000, PATIENCE.quick * 2 ** i)));
             continue;
           }
           if (this.side) throw e;
           this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
+          this.byError = this.status === 'pause' && e.passing;
           i = -1;
+          since = 0;
         }
       }
     }
   }
+  /** Bağlantı geri gelince bekleyen ve ağ hatasıyla duraklamış indirmeler hemen sürer. */
+  W.addEventListener?.('online', () => {
+    for (const t of tasks) if (t.status === 'run' || t.byError) t.resume();
+  });
 
   /** İşleri n paralel yürütür, sonuçları sırayla tüketir. */
   async function pool(task, gen, work, consume) {
@@ -782,10 +863,10 @@
     };
     const halted = () => over || task.stopped || task.signal.aborted;
     const changed = () => Promise.race([new Promise((r) => waiters.push(r)), task.stopP]);
-    const n = Math.max(1, settings.threads);
+    const limit = () => Math.max(1, Math.min(settings.threads, task.slots));
     (async () => {
       for await (const job of gen) {
-        while ((active >= n || q.length >= n * 3) && !halted()) await changed();
+        while ((active >= limit() || q.length >= limit() * 3) && !halted()) await changed();
         if (halted()) break;
         active++;
         const slot = { job };
@@ -960,6 +1041,37 @@
     ),
   ];
 
+  const ISO3 =
+    'tr:tur en:eng de:deu fr:fra es:spa pt:por it:ita nl:nld pl:pol sv:swe da:dan no:nor nb:nob fi:fin cs:ces sk:slk hu:hun ro:ron id:ind ms:msa vi:vie ru:rus uk:ukr bg:bul hr:hrv sr:srp sl:slv el:ell ar:ara fa:fas he:heb ur:urd hi:hin bn:ben ta:tam te:tel th:tha ja:jpn ko:kor zh:zho az:aze ca:cat et:est lv:lav lt:lit fil:fil';
+  /** mdhd dil alanı: üç harfli kod, harf başına 5 bit */
+  function packLang(lang) {
+    const two = (lang || '').toLowerCase().split('-')[0],
+      code = two.length === 3 ? two : new RegExp(`\\b${two || '-'}:(\\w{3})`).exec(ISO3)?.[1] || 'und';
+    return [...code].reduce((n, c) => (n << 5) | (c.charCodeAt(0) - 0x60), 0);
+  }
+  const utf8 = (s) => new TextEncoder().encode(s);
+  /** Üst üste binen satırları sırayla gösterilecek, boşlukları da dolu parçalara böler (ms). */
+  function textSamples(cues, limit) {
+    const list = cues
+      .map((c) => ({
+        from: Math.max(0, Math.round(c.start * 1000)),
+        to: Math.min(limit, Math.round(c.end * 1000)),
+        text: c.text.replace(/<\/?[a-z][^>]*>|\{\\[^}]*\}/gi, '').trim(),
+      }))
+      .filter((c) => c.to > c.from && c.text)
+      .sort((a, b) => a.from - b.from);
+    const cuts = [...new Set([0, ...list.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b),
+      out = [];
+    let next = 0,
+      on = [];
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      on = on.filter((c) => c.to > cuts[i]);
+      while (list[next]?.from <= cuts[i]) on.push(list[next++]);
+      out.push({ t: cuts[i], d: cuts[i + 1] - cuts[i], text: on.map((c) => c.text).join('\n') });
+    }
+    return out;
+  }
+
   // Örnek: { t: dts, d: süre, c: cts farkı, s: boyut, k: anahtar kare, o: dosya konumu, e: tanım no }
   class Mp4Writer {
     constructor(sink) {
@@ -1029,6 +1141,55 @@
       if (tr.kind === 'video') while (hi < a.length && !a[hi].k) hi++;
       tr.samples = a.slice(0, lo).concat(ss, a.slice(hi));
     }
+    /** Açılıp kapanabilen altyazı izi (tx3g) ekler; satırların saati dosyanın başından sayılır. */
+    async addText({ cues, lang, name }, no) {
+      const av = [...this.tracks.values()].filter((t) => t.kind !== 'text' && t.samples.length),
+        from = (t) => t.samples[0].t / t.timescale,
+        to = (t) => (t.samples[t.samples.length - 1].t + t.samples[t.samples.length - 1].d) / t.timescale;
+      if (!av.length) return false;
+      const limit = Math.round((Math.max(...av.map(to)) - Math.min(...av.map(from))) * 1000);
+      const list = textSamples(cues, limit);
+      if (!list.length) return false;
+      const video = av.find((t) => t.kind === 'video'),
+        w = video ? rd16(video.entries[0], 32) : 640,
+        high = video ? rd16(video.entries[0], 34) : 360,
+        h = Math.round(high * 0.2);
+      const entry = box(
+        'tx3g',
+        zeros(6),
+        u16(1),
+        zeros(4),
+        [1, 255], // ortada, altta
+        zeros(4),
+        cat([zeros(4), u16(h), u16(w)]),
+        cat([zeros(4), u16(1), [0, Math.max(12, Math.min(255, Math.round(high * 0.055)))], [255, 255, 255, 255]]),
+        box('ftab', u16(1), u16(1), [10], str('Sans-Serif')),
+      );
+      const parts = [],
+        samples = [];
+      let o = this.sink.pos;
+      for (const x of list) {
+        const text = utf8(x.text).subarray(0, 65535),
+          b = cat([u16(text.length), text]);
+        samples.push({ t: x.t, d: x.d, c: 0, s: b.length, k: true, o, e: 0 });
+        parts.push(b);
+        o += b.length;
+      }
+      await this.sink.write(cat(parts));
+      this.tracks.set(`text${no}`, {
+        kind: 'text',
+        timescale: 1000,
+        entries: [entry],
+        samples,
+        lang: packLang(lang),
+        tag: lang,
+        name,
+        off: no > 0,
+        dim: [w, h],
+        matrix: cat([u32(0x10000), zeros(12), u32(0x10000), zeros(8), u32((high - h) * 65536), u32(0x40000000)]),
+      });
+      return true;
+    }
     /** Dosyanın sonunu ve başlık yamasını hazırlar; yazmaya devam edilebilir. */
     build() {
       const sink = this.sink;
@@ -1039,7 +1200,7 @@
         }
         return t.samples.length;
       });
-      if (!tracks.length) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
+      if (!tracks.some((t) => t.kind !== 'text')) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
       const mdatSize = sink.pos - this.mdatAt;
       for (const t of tracks) {
         const a = t.samples,
@@ -1055,7 +1216,8 @@
         t.cShift = -minC;
         t.dur = a[a.length - 1].t + a[a.length - 1].d - a[0].t;
       }
-      const zero = Math.min(...tracks.map((t) => t.start));
+      const zero = Math.min(...tracks.filter((t) => t.kind !== 'text').map((t) => t.start));
+      for (const t of tracks) if (t.kind === 'text') t.start = zero;
       const MS = 1000;
       let total = 0;
       const traks = tracks.map((t, i) => {
@@ -1094,7 +1256,8 @@
     trak(t, id, delay, len) {
       const a = t.samples,
         n = a.length,
-        video = t.kind === 'video';
+        video = t.kind === 'video',
+        text = t.kind === 'text';
       const runs = (vals) => {
         const r = [];
         for (const v of vals) {
@@ -1168,17 +1331,18 @@
         ),
         stco,
       );
-      const dim = video ? [rd16(t.entries[0], 32), rd16(t.entries[0], 34)] : [0, 0];
+      const dim = video ? [rd16(t.entries[0], 32), rd16(t.entries[0], 34)] : t.dim || [0, 0];
       const matrix = t.matrix || cat([u32(0x10000), zeros(12), u32(0x10000), zeros(12), u32(0x40000000)]);
       const tkhd = box(
         'tkhd',
-        u32(7),
+        u32(t.off ? 6 : 7), // altyazılardan yalnızca ilki açık başlar
         zeros(8),
         u32(id),
         zeros(4),
         u32(delay + len),
-        zeros(12),
-        u16(video ? 0 : 0x100),
+        zeros(10),
+        u16(text ? 2 : 0),
+        u16(video || text ? 0 : 0x100),
         zeros(2),
         matrix,
         u16(dim[0]),
@@ -1190,10 +1354,22 @@
       if (delay > 0) edits.push(cat([u32(delay), u32(0xffffffff), u32(0x10000)]));
       edits.push(cat([u32(len), u32(Math.max(0, t.skip)), u32(0x10000)]));
       const mdhd = box('mdhd', [1, 0, 0, 0], zeros(16), u32(t.timescale), u64(t.dur), u16(t.lang || 0x55c4), zeros(2));
-      const hdlr = box('hdlr', zeros(8), str(video ? 'vide' : 'soun'), zeros(12), str(video ? 'Video\0' : 'Audio\0'));
+      const hdlr = box(
+        'hdlr',
+        zeros(8),
+        str(video ? 'vide' : text ? 'sbtl' : 'soun'),
+        zeros(12),
+        str(video ? 'Video\0' : text ? 'Subtitle\0' : 'Audio\0'),
+      );
       const dinf = box('dinf', box('dref', zeros(4), u32(1), box('url ', u32(1))));
-      const minf = box('minf', video ? box('vmhd', u32(1), zeros(8)) : box('smhd', zeros(8)), dinf, stbl);
-      return box('trak', tkhd, box('edts', box('elst', zeros(4), u32(edits.length), ...edits)), box('mdia', mdhd, hdlr, minf));
+      const minf = box('minf', video ? box('vmhd', u32(1), zeros(8)) : text ? box('nmhd', zeros(4)) : box('smhd', zeros(8)), dinf, stbl);
+      return box(
+        'trak',
+        tkhd,
+        box('edts', box('elst', zeros(4), u32(edits.length), ...edits)),
+        box('mdia', mdhd, ...(t.tag ? [box('elng', zeros(4), str(`${t.tag}\0`))] : []), hdlr, minf),
+        ...(t.name ? [box('udta', box('name', utf8(t.name)))] : []),
+      );
     }
   }
 
@@ -2347,7 +2523,7 @@
    * Yakalanan veriyi dosyaya yazar. `live` ise durmaz: oynatıcıya yeni gelen veriyi, kullanıcı bitirene
    * ya da yayın kapanana dek ekler. MP4'e çevrilemeyen izler özgün biçimiyle ayrı dosyalara yazılır.
    */
-  async function downloadCapture(task, cap, sink, name, live = false) {
+  async function downloadCapture(task, cap, sink, name, live = false, embed = null) {
     cap.busy = true;
     task.live = live;
     const state = new Map(),
@@ -2443,6 +2619,7 @@
         return;
       }
       for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
+      await embed?.(w);
       const { tracks, duration } = await w.finish();
       if (tracks.some((t) => t.entries.length > 1))
         task.warn ||= L(
@@ -3248,7 +3425,7 @@
         out.push(s);
         continue;
       }
-      const { ranged, size } = await probe(s.url, referer, task.signal);
+      const { ranged, size } = await firmProbe(s.url, referer, task.signal);
       if (!ranged) {
         out.push(s);
         continue;
@@ -3305,7 +3482,7 @@
    * Akışları zaman sırasıyla iç içe indirir ve tek MP4'e yazar.
    * Tanınmayan kodeklerde dönüştürmeden, ham hâliyle birleştirir.
    */
-  async function downloadStreams(task, sources, sink, name, referer) {
+  async function downloadStreams(task, sources, sink, name, referer, embed = null) {
     for (const s of sources) s.segs = await expandWhole(task, s.segs, referer);
     if (sources.some((s) => !s.segs.length)) throw new Error(L('Listede indirilecek parça yok', 'The playlist has no segments to download'));
     const maps = new Map();
@@ -3373,7 +3550,7 @@
           if (!s.live || task.stopped) continue;
           let pl;
           try {
-            pl = parseM3U8(await getText(s.url, { referer, signal: task.signal }), s.url);
+            pl = parseM3U8(await getText(s.url, { referer, signal: task.signal, waits: [] }), s.url); // döngü zaten yineliyor
             lost = 0;
           } catch (e) {
             if (e instanceof AbortedError) throw e;
@@ -3479,6 +3656,7 @@
       );
     task.rescue = null;
     task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+    await embed?.(w);
     const { duration } = await w.finish();
     task.note = fmtTime(duration);
     await sink.close(name, mimeOf(name.split('.').pop()));
@@ -3487,7 +3665,7 @@
   // ── Doğrudan dosya ──
   const NOT_MEDIA = /^(text\/(html|css|javascript)|application\/(json|xml|javascript))/i;
   async function downloadDirect(task, url, sink, name, referer) {
-    const { ranged, size, type } = await probe(url, referer, task.signal);
+    const { ranged, size, type } = await firmProbe(url, referer, task.signal);
     task.size = size;
     if (NOT_MEDIA.test(type)) throw new Error(L('Adres bir video dosyası değil', 'The address isn’t a video file'));
     if (ranged) {
@@ -3530,16 +3708,20 @@
       });
       return;
     } else {
-      const r = await request(url, {
-        referer,
-        long: true,
-        signal: task.signal,
-        onBytes: (n) => task.addBytes(n),
-        onChunk: async (c) => {
-          await task.gate();
-          await sink.write(c);
-        },
-      });
+      const r = await retrying(
+        () =>
+          request(url, {
+            referer,
+            long: true,
+            signal: task.signal,
+            onBytes: (n) => task.addBytes(n),
+            onChunk: async (c) => {
+              await task.gate();
+              await sink.write(c);
+            },
+          }),
+        task.signal,
+      );
       if (r.data?.length) await sink.write(r.data);
     }
     await sink.close(name, mimeOf(name.split('.').pop()));
@@ -4084,8 +4266,8 @@
   };
 
   // ── İndirme ──
-  /** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */
-  async function downloadSub(task, sub, sink, name, referer, it) {
+  /** Altyazıyı indirip satırlarını verir. `it`: HLS saatini hizalamak için videonun kaydı. */
+  async function readSub(task, sub, referer, it) {
     const reader = new CueReader(sub.lang),
       cues = [];
     let segs = [{ url: sub.url, time: 0 }];
@@ -4140,9 +4322,13 @@
           ? L('Altyazı dosyası sunucuda bulunamadı', 'The subtitle file wasn’t found on the server')
           : L('Altyazı boş ya da biçimi tanınmıyor', 'The subtitle is empty or its format isn’t recognized'),
       );
-    await sink.write(new TextEncoder().encode(toSrt(list)));
+    return list;
+  }
+  async function saveSrt(cues, sink, name) {
+    await sink.write(new TextEncoder().encode(toSrt(cues)));
     await sink.close(name, mimeOf('srt'));
   }
+  const downloadSub = async (task, sub, sink, name, referer, it) => saveSrt(await readSub(task, sub, referer, it), sink, name);
   const isSubUrl = (url) => SUB_EXT.test(extOf(url));
 
   const MAX_TEXT = 6e6;
@@ -4554,7 +4740,60 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     view.changed();
     return task;
   }
-  async function download(it, toDisk, el = videoOf(it)) {
+  /**
+   * Altyazıları videoyla birlikte indirip MP4'ün içine koyar. Video MP4'e çevrilemezse altyazı
+   * ayrı `.srt` olarak kaydedilir; altyazının hatası videoyu durdurmaz.
+   * @param {{ list: any[], all: any[], it: any, opt?: number }} subs
+   */
+  async function withEmbedded(task, subs, run) {
+    const { list, all, it, opt } = subs,
+      texts = [],
+      failed = [];
+    let used = false;
+    const quiet = [];
+    const each = (f) => () => quiet.forEach(f);
+    task.signal.addEventListener(
+      'abort',
+      each((t) => t.cancel()),
+    );
+    const reading = Promise.all(
+      list.map(async (sub, i) => {
+        const t = new Task(subLabel(sub), false);
+        t.side = true;
+        quiet.push(t);
+        try {
+          texts[i] = { cues: await readSub(t, sub, it?.referer || location.href, it), lang: sub.lang, name: subLabel(sub), sub };
+        } catch (e) {
+          failed.push(`${subLabel(sub)} (${e.message})`);
+        }
+      }),
+    );
+    task.stopP.then(each((t) => t.finishEarly()));
+    await run(async (w) => {
+      await reading;
+      let n = 0;
+      for (const x of texts) if (x) n += +(await w.addText(x, n));
+      used = true;
+    });
+    if (!used) {
+      await reading;
+      for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt));
+    }
+    const names = failed.join(', ');
+    task.warn = [
+      task.warn,
+      !used &&
+        texts.some(Boolean) &&
+        L(
+          'Altyazı bu videoya gömülemedi; ayrı dosya olarak kaydedildi.',
+          'The subtitles couldn’t be put inside this video, so they were saved as separate files.',
+        ),
+      names && L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`),
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+  async function download(it, toDisk, el = videoOf(it), subs = null) {
     if (it.type === 'mse')
       return launch(
         `${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
@@ -4614,7 +4853,8 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const listed = items.get(it.key);
     if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
     const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
-    return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
+    const run = async (t, s, embed) => downloadStreams(t, await buildSources(it), s, t.title, it.referer, embed);
+    return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
   }
   /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
   function subName(sub, it, all, opt) {
@@ -4650,6 +4890,8 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     if (names && (side || list.length > 1)) view.toast(L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`));
     return failed.length ? undefined : last;
   }
+  /** MP4'ü biz oluşturuyorsak altyazı içine konabilir; siteden hazır inen dosyaya dokunulmaz. */
+  const canEmbed = (it) => !it || !!it.opts;
   /** Videoyu, menüde seçili altyazıyla birlikte indirir. Altyazının hatası videoyu durdurmaz. */
   async function withSubs(it, v, run, opt = it?.opt) {
     const all = () => subsFor(it, v, pageVideos().length < 2).sure;
@@ -4658,6 +4900,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const list = all(),
       want = pickSubs(list, v);
     if (!want.length) return run(settings.askWhere);
+    if (settings.embedSubs && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
     const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
     if (dest === null) return undefined;
     const main = run(dest);
@@ -4674,14 +4917,17 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       el,
     );
   }
-  function grabAll(cap, el = cap.video(), toDisk = settings.askWhere) {
+  function grabAll(cap, el = cap.video(), toDisk = settings.askWhere, subs = null) {
     const audio = !cap.mimes.some((m) => /^video/.test(m));
     return launch(
       `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
       toDisk,
       async (t, s) => {
-        await walkCapture(t, cap);
-        await downloadCapture(t, cap, s, t.title);
+        const run = async (embed) => {
+          await walkCapture(t, cap);
+          await downloadCapture(t, cap, s, t.title, false, embed);
+        };
+        await (subs ? withEmbedded(t, subs, run) : run());
       },
       el,
     );
@@ -4712,8 +4958,8 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       scanScripts();
       if (it?.opts === undefined && /^(hls|dash)$/.test(it?.type)) await resolveItem(it);
     }
-    if (it) return withSubs(it, v, (dest) => download(it, dest, v));
-    if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest) => grabAll(cap, v, dest)) : recordCapture(cap, v);
+    if (it) return withSubs(it, v, (dest, subs) => download(it, dest, v, subs));
+    if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest, subs) => grabAll(cap, v, dest, subs)) : recordCapture(cap, v);
     const rec = recordItems.get(v);
     if (rec) {
       view.toast(
@@ -4786,7 +5032,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
             this.row(
               L('Oynatıcı akışından indir', 'Download player stream'),
               now,
-              this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
+              this.pick(() => withSubs(it, v, (dest, embed) => grabAll(cap, v, dest, embed))),
               L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
               whole(cap, v),
             ),
@@ -4864,6 +5110,17 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
                   },
                 ),
               );
+            if (picked && canEmbed(it))
+              out.push(
+                this.check(
+                  'embedSubs',
+                  L('Videoya göm', 'Put inside the video'),
+                  L(
+                    'Ayrı dosya yerine tek MP4 iner; altyazı oynatıcıdan açılıp kapatılır',
+                    'Saves one MP4 instead of a separate file. Turn the subtitles on or off in your player',
+                  ),
+                ),
+              );
             if (out.length) out.push(h('hr', {}));
           }
           if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
@@ -4874,7 +5131,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
               this.row(
                 L('Şu anki kalite', 'Current quality'),
                 now,
-                this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
+                this.pick(() => withSubs(it, v, (dest, embed) => grabAll(cap, v, dest, embed))),
                 L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
                 whole(cap, v),
               ),
@@ -5561,7 +5818,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           this.pick(() =>
             o.audioOnly
               ? download({ ...it, opt: i }, settings.askWhere, v)
-              : withSubs(it, v, (dest) => download({ ...it, opt: i }, dest, v), i),
+              : withSubs(it, v, (dest, subs) => download({ ...it, opt: i }, dest, v, subs), i),
           ),
         );
       });

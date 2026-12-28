@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-28
+
+### Added
+- **Put inside the video** saves the chosen subtitles inside the MP4 instead of as separate files. It works for videos the script builds itself (HLS, DASH and captured player streams).
+
+### Fixed
+- Downloads no longer stop with a warning sign after a few seconds of network trouble. Passing errors are retried automatically for up to 10 minutes, and right away when the connection returns.
+- When a server limits requests, the download waits as long as the server asks and sends fewer requests at once.
+- Playlists and direct files are also retried when a download starts.
+
 ## [1.8.0] - 2026-12-28
 
 ### Added
@@ -165,7 +175,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
 
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.0
 [1.8.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.8.0
 [1.7.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.1
 [1.7.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.0

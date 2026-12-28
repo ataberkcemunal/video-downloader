@@ -9,7 +9,7 @@ import { downloadDirect, downloadLive, downloadStreams } from './download.js';
 import { VIDEO_EXT, buildSources, isLive, itemOf, items, pageVideos, resolveItem, srcItem, streamItem, videoOf } from './items.js';
 import { recordItems, scanDom, scanScripts } from './scan.js';
 import { settings } from './settings.js';
-import { downloadSub, identify, pickSubs, subLabel, subsFor, unread } from './subtitles.js';
+import { downloadSub, identify, readSub, saveSrt, pickSubs, subLabel, subsFor, unread } from './subtitles.js';
 
 const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
 const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
@@ -67,7 +67,60 @@ async function launch(name, toDisk, run, el, side = false) {
   view.changed();
   return task;
 }
-export async function download(it, toDisk, el = videoOf(it)) {
+/**
+ * Altyazıları videoyla birlikte indirip MP4'ün içine koyar. Video MP4'e çevrilemezse altyazı
+ * ayrı `.srt` olarak kaydedilir; altyazının hatası videoyu durdurmaz.
+ * @param {{ list: any[], all: any[], it: any, opt?: number }} subs
+ */
+async function withEmbedded(task, subs, run) {
+  const { list, all, it, opt } = subs,
+    texts = [],
+    failed = [];
+  let used = false;
+  const quiet = [];
+  const each = (f) => () => quiet.forEach(f);
+  task.signal.addEventListener(
+    'abort',
+    each((t) => t.cancel()),
+  );
+  const reading = Promise.all(
+    list.map(async (sub, i) => {
+      const t = new Task(subLabel(sub), false);
+      t.side = true;
+      quiet.push(t);
+      try {
+        texts[i] = { cues: await readSub(t, sub, it?.referer || location.href, it), lang: sub.lang, name: subLabel(sub), sub };
+      } catch (e) {
+        failed.push(`${subLabel(sub)} (${e.message})`);
+      }
+    }),
+  );
+  task.stopP.then(each((t) => t.finishEarly()));
+  await run(async (w) => {
+    await reading;
+    let n = 0;
+    for (const x of texts) if (x) n += +(await w.addText(x, n));
+    used = true;
+  });
+  if (!used) {
+    await reading;
+    for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt));
+  }
+  const names = failed.join(', ');
+  task.warn = [
+    task.warn,
+    !used &&
+      texts.some(Boolean) &&
+      L(
+        'Altyazı bu videoya gömülemedi; ayrı dosya olarak kaydedildi.',
+        'The subtitles couldn’t be put inside this video, so they were saved as separate files.',
+      ),
+    names && L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`),
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+export async function download(it, toDisk, el = videoOf(it), subs = null) {
   if (it.type === 'mse')
     return launch(
       `${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
@@ -127,7 +180,8 @@ export async function download(it, toDisk, el = videoOf(it)) {
   const listed = items.get(it.key);
   if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
   const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
-  return launch(name, toDisk, async (t, s) => downloadStreams(t, await buildSources(it), s, t.title, it.referer), el);
+  const run = async (t, s, embed) => downloadStreams(t, await buildSources(it), s, t.title, it.referer, embed);
+  return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
 }
 /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
 function subName(sub, it, all, opt) {
@@ -163,6 +217,8 @@ export async function downloadSubs(list, it, el, all = list, dest = undefined, o
   if (names && (side || list.length > 1)) view.toast(L(`Altyazı indirilemedi: ${names}`, `Couldn’t download the subtitle: ${names}`));
   return failed.length ? undefined : last;
 }
+/** MP4'ü biz oluşturuyorsak altyazı içine konabilir; siteden hazır inen dosyaya dokunulmaz. */
+export const canEmbed = (it) => !it || !!it.opts;
 /** Videoyu, menüde seçili altyazıyla birlikte indirir. Altyazının hatası videoyu durdurmaz. */
 export async function withSubs(it, v, run, opt = it?.opt) {
   const all = () => subsFor(it, v, pageVideos().length < 2).sure;
@@ -171,6 +227,7 @@ export async function withSubs(it, v, run, opt = it?.opt) {
   const list = all(),
     want = pickSubs(list, v);
   if (!want.length) return run(settings.askWhere);
+  if (settings.embedSubs && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
   const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
   if (dest === null) return undefined;
   const main = run(dest);
@@ -187,14 +244,17 @@ export function recordCapture(cap, el = cap.video()) {
     el,
   );
 }
-export function grabAll(cap, el = cap.video(), toDisk = settings.askWhere) {
+export function grabAll(cap, el = cap.video(), toDisk = settings.askWhere, subs = null) {
   const audio = !cap.mimes.some((m) => /^video/.test(m));
   return launch(
     `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
     toDisk,
     async (t, s) => {
-      await walkCapture(t, cap);
-      await downloadCapture(t, cap, s, t.title);
+      const run = async (embed) => {
+        await walkCapture(t, cap);
+        await downloadCapture(t, cap, s, t.title, false, embed);
+      };
+      await (subs ? withEmbedded(t, subs, run) : run());
     },
     el,
   );
@@ -225,8 +285,8 @@ export async function quickDownload(v) {
     scanScripts();
     if (it?.opts === undefined && /^(hls|dash)$/.test(it?.type)) await resolveItem(it);
   }
-  if (it) return withSubs(it, v, (dest) => download(it, dest, v));
-  if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest) => grabAll(cap, v, dest)) : recordCapture(cap, v);
+  if (it) return withSubs(it, v, (dest, subs) => download(it, dest, v, subs));
+  if (cap) return isFinite(v.duration) ? withSubs(null, v, (dest, subs) => grabAll(cap, v, dest, subs)) : recordCapture(cap, v);
   const rec = recordItems.get(v);
   if (rec) {
     view.toast(

@@ -135,6 +135,7 @@ const segRep = (n, codec) =>
 const SUBS = {
   '/alt/master.m3u8': () =>
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="en.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,SUBTITLES="s"\n/ts/v.m3u8\n',
+  '/alt/kayip.m3u8': () => SUBS['/alt/ses.m3u8']().replace('URI="tr.m3u8"', 'URI="yok-boyle.m3u8"'),
   '/alt/ses.m3u8': () =>
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original Audio",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="en",URI="/sep/a.m3u8?en"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Turkish",AUTOSELECT=YES,LANGUAGE="tr",URI="/sep/a.m3u8?tr"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.64001e,mp4a.40.2",AUDIO="a",SUBTITLES="s"\n/sep/v.m3u8\n',
   '/alt/tr.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ntr0.vtt\n#EXTINF:4,\ntr1.vtt\n#EXTINF:4,\nyok.vtt\n#EXT-X-ENDLIST\n',
@@ -1859,6 +1860,7 @@ PAGES['alt-dosya.html'] =
 PAGES['alt-iki.html'] = PAGES['alt-dosya.html'] + '<video id=v2 src="/direct.mp4?2" width=300 height=200></video>';
 PAGES['alt-bozuk.html'] =
   '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 src="/direct.mp4" controls muted width=640 height=360><track kind=subtitles srclang=tr src="/alt/yok-boyle.vtt"></video>';
+PAGES['alt-kayip.html'] = PAGES['alt-hls.html'].replace(/\/alt\/[\w-]+\.m3u8/, '/alt/kayip.m3u8');
 PAGES['ses.html'] =
   '<!doctype html><meta charset=utf-8><title>Film</title><script src="/mod/hls.js/dist/hls.min.js"></script><video id=v1 controls muted width=640 height=360 style="display:block;margin:40px"></video><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,...(location.search==="?calan"?{audioPreference:{lang:"tr"}}:{})});h.loadSource("/alt/ses.m3u8");h.attachMedia(v1)</script>';
 const srtOf = (f) =>
@@ -1977,6 +1979,94 @@ for (const [id, page, lang, want] of [
     await p.context().close();
   });
 }
+/** Dosyanın içindeki altyazı izleri: dil ve SRT'ye çevrilmiş satırlar */
+const innerSubs = (f) => {
+  const probe = [
+    '-v',
+    'error',
+    '-select_streams',
+    's',
+    '-show_entries',
+    'stream=codec_name,width,height:stream_tags=language',
+    '-of',
+    'json',
+    f,
+  ];
+  return JSON.parse(sh('ffprobe', probe).stdout).streams.map((x, i) => {
+    assert(x.width === 640 && x.height === 72, `altyazı alanı ${x.width}x${x.height}`);
+    const srt = `${f}.${i}.srt`;
+    sh('ffmpeg', ['-v', 'error', '-y', '-i', f, '-map', `0:s:${i}`, srt]);
+    return `${x.codec_name}:${x.tags?.language}:${srtOf(srt)}`;
+  });
+};
+for (const [id, page, pick, langs] of [
+  ['hls', 'alt-hls.html', 'Türkçe', 'tur'],
+  ['tumu', 'alt-hls.html', 'Tümü', 'tur,eng'],
+  ['dash', 'alt-dash.html', 'Türkçe', 'tur'],
+]) {
+  test(`altyazi-gomulu-${id}`, async (key) => {
+    const p = await open(page, 'tr-TR', { settings: { embedSubs: true } });
+    await openMenu(p);
+    assert(!(await menuRows(p)).rows.some((x) => /Videoya göm/.test(x.t)), 'altyazı seçilmeden göm satırı var');
+    await choose(p, 'Altyazı', pick);
+    assert(
+      (await menuRows(p)).rows.some((x) => /Videoya göm/.test(x.t)),
+      'göm satırı yok',
+    );
+    await shot(p, key);
+    const got = await grabMany(p, key, 1, (q) => clickRow(q, /^360p/));
+    assert(Object.keys(got).join() === 'Film [360p].mp4', Object.keys(got).join());
+    const f = got['Film [360p].mp4'],
+      r = verify(f),
+      subs = innerSubs(f);
+    assert(!r.bad.length, r.bad.join('; '));
+    assert(
+      subs
+        .map((x) => x.split(':')[1])
+        .sort()
+        .join() === langs.split(',').sort().join(),
+      subs.join(' | '),
+    );
+    assert(
+      subs.every((x) => /^mov_text:\w+:2,000>\S+ \S/.test(x)),
+      subs.join(' | '),
+    );
+    assert(!p.errs.length, p.errs.join());
+    await p.context().close();
+    return subs.join(' | ').slice(0, 90);
+  });
+}
+test('altyazi-gomulemezse-video-iner', async (id) => {
+  const p = await open('alt-kayip.html', 'tr-TR', { settings: { embedSubs: true, subLang: 'tr' } });
+  await openMenu(p);
+  const got = await grabMany(p, id, 1, async (q) => {
+    await clickRow(q, /^360p/);
+    await q.waitForFunction(() => /Altyazı indirilemedi: Türkçe/.test(__vy.ui.toasts.textContent), null, { timeout: 20000 });
+  });
+  assert(Object.keys(got).join() === 'Film [360p].mp4', Object.keys(got).join());
+  const r = verify(Object.values(got)[0]);
+  assert(!r.bad.length && !innerSubs(Object.values(got)[0]).length, r.bad.join('; '));
+});
+// Sunucu 12 sn boyunca 503 verir: eskiden "!" ile dururdu.
+test('kesinti-kendiliginden-surer', async (id) => {
+  const p = await open('ts.html');
+  await waitItem(p, 'hls');
+  let states;
+  const { f } = await grab(p, id, async (q) => {
+    const until = Date.now() + 12000;
+    await q.route(/\.ts(\?|$)/, (x) => (Date.now() < until ? x.fulfill({ status: 503, body: '' }) : x.continue()));
+    await q.evaluate(() => {
+      window.__seen = new Set();
+      setInterval(() => __vy.tasks[0] && window.__seen.add(`${__vy.tasks[0].status}:${/yeniden deneniyor/.test(__vy.tasks[0].note)}`), 50);
+    });
+    await dl('hls')(q);
+    states = await q.evaluate(() => [...window.__seen].join());
+  });
+  assert(/run:true/.test(states) && !/pause|err/.test(states), states);
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  return r.info;
+});
 test('altyazi-hatasi-videoyu-durdurmaz', async (id) => {
   const p = await open('alt-bozuk.html');
   await openMenu(p);

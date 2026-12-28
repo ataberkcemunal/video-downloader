@@ -2,7 +2,7 @@ import { cat, u64, zeros } from './core/bytes.js';
 import { L, aes } from './core/env.js';
 import { watchIdle } from './core/idle.js';
 import { armRescue } from './core/rescue.js';
-import { getText, probe, request } from './core/net.js';
+import { firmProbe, getText, request, retrying } from './core/net.js';
 import { BlobSink, cutWarning, extOfMime, mimeOf, rawWarning } from './core/sinks.js';
 import { pool } from './core/tasks.js';
 import { steadySleep } from './core/timer.js';
@@ -49,7 +49,7 @@ async function expandWhole(task, segs, referer) {
       out.push(s);
       continue;
     }
-    const { ranged, size } = await probe(s.url, referer, task.signal);
+    const { ranged, size } = await firmProbe(s.url, referer, task.signal);
     if (!ranged) {
       out.push(s);
       continue;
@@ -106,7 +106,7 @@ function keepKinds(batch, accept) {
  * Akışları zaman sırasıyla iç içe indirir ve tek MP4'e yazar.
  * Tanınmayan kodeklerde dönüştürmeden, ham hâliyle birleştirir.
  */
-export async function downloadStreams(task, sources, sink, name, referer) {
+export async function downloadStreams(task, sources, sink, name, referer, embed = null) {
   for (const s of sources) s.segs = await expandWhole(task, s.segs, referer);
   if (sources.some((s) => !s.segs.length)) throw new Error(L('Listede indirilecek parça yok', 'The playlist has no segments to download'));
   const maps = new Map();
@@ -174,7 +174,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
         if (!s.live || task.stopped) continue;
         let pl;
         try {
-          pl = parseM3U8(await getText(s.url, { referer, signal: task.signal }), s.url);
+          pl = parseM3U8(await getText(s.url, { referer, signal: task.signal, waits: [] }), s.url); // döngü zaten yineliyor
           lost = 0;
         } catch (e) {
           if (e instanceof AbortedError) throw e;
@@ -280,6 +280,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
     );
   task.rescue = null;
   task.note = L('Dosya hazırlanıyor…', 'Preparing the file…');
+  await embed?.(w);
   const { duration } = await w.finish();
   task.note = fmtTime(duration);
   await sink.close(name, mimeOf(name.split('.').pop()));
@@ -288,7 +289,7 @@ export async function downloadStreams(task, sources, sink, name, referer) {
 // ── Doğrudan dosya ──
 const NOT_MEDIA = /^(text\/(html|css|javascript)|application\/(json|xml|javascript))/i;
 export async function downloadDirect(task, url, sink, name, referer) {
-  const { ranged, size, type } = await probe(url, referer, task.signal);
+  const { ranged, size, type } = await firmProbe(url, referer, task.signal);
   task.size = size;
   if (NOT_MEDIA.test(type)) throw new Error(L('Adres bir video dosyası değil', 'The address isn’t a video file'));
   if (ranged) {
@@ -331,16 +332,20 @@ export async function downloadDirect(task, url, sink, name, referer) {
     });
     return;
   } else {
-    const r = await request(url, {
-      referer,
-      long: true,
-      signal: task.signal,
-      onBytes: (n) => task.addBytes(n),
-      onChunk: async (c) => {
-        await task.gate();
-        await sink.write(c);
-      },
-    });
+    const r = await retrying(
+      () =>
+        request(url, {
+          referer,
+          long: true,
+          signal: task.signal,
+          onBytes: (n) => task.addBytes(n),
+          onChunk: async (c) => {
+            await task.gate();
+            await sink.write(c);
+          },
+        }),
+      task.signal,
+    );
     if (r.data?.length) await sink.write(r.data);
   }
   await sink.close(name, mimeOf(name.split('.').pop()));

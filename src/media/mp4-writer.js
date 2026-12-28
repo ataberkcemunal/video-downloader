@@ -1,6 +1,37 @@
 import { box, cat, rd16, same, str, u16, u32, u64, zeros } from '../core/bytes.js';
 import { L } from '../core/env.js';
 
+const ISO3 =
+  'tr:tur en:eng de:deu fr:fra es:spa pt:por it:ita nl:nld pl:pol sv:swe da:dan no:nor nb:nob fi:fin cs:ces sk:slk hu:hun ro:ron id:ind ms:msa vi:vie ru:rus uk:ukr bg:bul hr:hrv sr:srp sl:slv el:ell ar:ara fa:fas he:heb ur:urd hi:hin bn:ben ta:tam te:tel th:tha ja:jpn ko:kor zh:zho az:aze ca:cat et:est lv:lav lt:lit fil:fil';
+/** mdhd dil alanı: üç harfli kod, harf başına 5 bit */
+export function packLang(lang) {
+  const two = (lang || '').toLowerCase().split('-')[0],
+    code = two.length === 3 ? two : new RegExp(`\\b${two || '-'}:(\\w{3})`).exec(ISO3)?.[1] || 'und';
+  return [...code].reduce((n, c) => (n << 5) | (c.charCodeAt(0) - 0x60), 0);
+}
+const utf8 = (s) => new TextEncoder().encode(s);
+/** Üst üste binen satırları sırayla gösterilecek, boşlukları da dolu parçalara böler (ms). */
+export function textSamples(cues, limit) {
+  const list = cues
+    .map((c) => ({
+      from: Math.max(0, Math.round(c.start * 1000)),
+      to: Math.min(limit, Math.round(c.end * 1000)),
+      text: c.text.replace(/<\/?[a-z][^>]*>|\{\\[^}]*\}/gi, '').trim(),
+    }))
+    .filter((c) => c.to > c.from && c.text)
+    .sort((a, b) => a.from - b.from);
+  const cuts = [...new Set([0, ...list.flatMap((c) => [c.from, c.to])])].sort((a, b) => a - b),
+    out = [];
+  let next = 0,
+    on = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    on = on.filter((c) => c.to > cuts[i]);
+    while (list[next]?.from <= cuts[i]) on.push(list[next++]);
+    out.push({ t: cuts[i], d: cuts[i + 1] - cuts[i], text: on.map((c) => c.text).join('\n') });
+  }
+  return out;
+}
+
 // Örnek: { t: dts, d: süre, c: cts farkı, s: boyut, k: anahtar kare, o: dosya konumu, e: tanım no }
 export class Mp4Writer {
   constructor(sink) {
@@ -70,6 +101,55 @@ export class Mp4Writer {
     if (tr.kind === 'video') while (hi < a.length && !a[hi].k) hi++;
     tr.samples = a.slice(0, lo).concat(ss, a.slice(hi));
   }
+  /** Açılıp kapanabilen altyazı izi (tx3g) ekler; satırların saati dosyanın başından sayılır. */
+  async addText({ cues, lang, name }, no) {
+    const av = [...this.tracks.values()].filter((t) => t.kind !== 'text' && t.samples.length),
+      from = (t) => t.samples[0].t / t.timescale,
+      to = (t) => (t.samples[t.samples.length - 1].t + t.samples[t.samples.length - 1].d) / t.timescale;
+    if (!av.length) return false;
+    const limit = Math.round((Math.max(...av.map(to)) - Math.min(...av.map(from))) * 1000);
+    const list = textSamples(cues, limit);
+    if (!list.length) return false;
+    const video = av.find((t) => t.kind === 'video'),
+      w = video ? rd16(video.entries[0], 32) : 640,
+      high = video ? rd16(video.entries[0], 34) : 360,
+      h = Math.round(high * 0.2);
+    const entry = box(
+      'tx3g',
+      zeros(6),
+      u16(1),
+      zeros(4),
+      [1, 255], // ortada, altta
+      zeros(4),
+      cat([zeros(4), u16(h), u16(w)]),
+      cat([zeros(4), u16(1), [0, Math.max(12, Math.min(255, Math.round(high * 0.055)))], [255, 255, 255, 255]]),
+      box('ftab', u16(1), u16(1), [10], str('Sans-Serif')),
+    );
+    const parts = [],
+      samples = [];
+    let o = this.sink.pos;
+    for (const x of list) {
+      const text = utf8(x.text).subarray(0, 65535),
+        b = cat([u16(text.length), text]);
+      samples.push({ t: x.t, d: x.d, c: 0, s: b.length, k: true, o, e: 0 });
+      parts.push(b);
+      o += b.length;
+    }
+    await this.sink.write(cat(parts));
+    this.tracks.set(`text${no}`, {
+      kind: 'text',
+      timescale: 1000,
+      entries: [entry],
+      samples,
+      lang: packLang(lang),
+      tag: lang,
+      name,
+      off: no > 0,
+      dim: [w, h],
+      matrix: cat([u32(0x10000), zeros(12), u32(0x10000), zeros(8), u32((high - h) * 65536), u32(0x40000000)]),
+    });
+    return true;
+  }
   /** Dosyanın sonunu ve başlık yamasını hazırlar; yazmaya devam edilebilir. */
   build() {
     const sink = this.sink;
@@ -80,7 +160,7 @@ export class Mp4Writer {
       }
       return t.samples.length;
     });
-    if (!tracks.length) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
+    if (!tracks.some((t) => t.kind !== 'text')) throw new Error(L('Kaydedilecek medya verisi bulunamadı', 'No media data found to save'));
     const mdatSize = sink.pos - this.mdatAt;
     for (const t of tracks) {
       const a = t.samples,
@@ -96,7 +176,8 @@ export class Mp4Writer {
       t.cShift = -minC;
       t.dur = a[a.length - 1].t + a[a.length - 1].d - a[0].t;
     }
-    const zero = Math.min(...tracks.map((t) => t.start));
+    const zero = Math.min(...tracks.filter((t) => t.kind !== 'text').map((t) => t.start));
+    for (const t of tracks) if (t.kind === 'text') t.start = zero;
     const MS = 1000;
     let total = 0;
     const traks = tracks.map((t, i) => {
@@ -135,7 +216,8 @@ export class Mp4Writer {
   trak(t, id, delay, len) {
     const a = t.samples,
       n = a.length,
-      video = t.kind === 'video';
+      video = t.kind === 'video',
+      text = t.kind === 'text';
     const runs = (vals) => {
       const r = [];
       for (const v of vals) {
@@ -209,17 +291,18 @@ export class Mp4Writer {
       ),
       stco,
     );
-    const dim = video ? [rd16(t.entries[0], 32), rd16(t.entries[0], 34)] : [0, 0];
+    const dim = video ? [rd16(t.entries[0], 32), rd16(t.entries[0], 34)] : t.dim || [0, 0];
     const matrix = t.matrix || cat([u32(0x10000), zeros(12), u32(0x10000), zeros(12), u32(0x40000000)]);
     const tkhd = box(
       'tkhd',
-      u32(7),
+      u32(t.off ? 6 : 7), // altyazılardan yalnızca ilki açık başlar
       zeros(8),
       u32(id),
       zeros(4),
       u32(delay + len),
-      zeros(12),
-      u16(video ? 0 : 0x100),
+      zeros(10),
+      u16(text ? 2 : 0),
+      u16(video || text ? 0 : 0x100),
       zeros(2),
       matrix,
       u16(dim[0]),
@@ -231,10 +314,22 @@ export class Mp4Writer {
     if (delay > 0) edits.push(cat([u32(delay), u32(0xffffffff), u32(0x10000)]));
     edits.push(cat([u32(len), u32(Math.max(0, t.skip)), u32(0x10000)]));
     const mdhd = box('mdhd', [1, 0, 0, 0], zeros(16), u32(t.timescale), u64(t.dur), u16(t.lang || 0x55c4), zeros(2));
-    const hdlr = box('hdlr', zeros(8), str(video ? 'vide' : 'soun'), zeros(12), str(video ? 'Video\0' : 'Audio\0'));
+    const hdlr = box(
+      'hdlr',
+      zeros(8),
+      str(video ? 'vide' : text ? 'sbtl' : 'soun'),
+      zeros(12),
+      str(video ? 'Video\0' : text ? 'Subtitle\0' : 'Audio\0'),
+    );
     const dinf = box('dinf', box('dref', zeros(4), u32(1), box('url ', u32(1))));
-    const minf = box('minf', video ? box('vmhd', u32(1), zeros(8)) : box('smhd', zeros(8)), dinf, stbl);
-    return box('trak', tkhd, box('edts', box('elst', zeros(4), u32(edits.length), ...edits)), box('mdia', mdhd, hdlr, minf));
+    const minf = box('minf', video ? box('vmhd', u32(1), zeros(8)) : text ? box('nmhd', zeros(4)) : box('smhd', zeros(8)), dinf, stbl);
+    return box(
+      'trak',
+      tkhd,
+      box('edts', box('elst', zeros(4), u32(edits.length), ...edits)),
+      box('mdia', mdhd, ...(t.tag ? [box('elng', zeros(4), str(`${t.tag}\0`))] : []), hdlr, minf),
+      ...(t.name ? [box('udta', box('name', utf8(t.name)))] : []),
+    );
   }
 }
 

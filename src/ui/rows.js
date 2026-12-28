@@ -95,7 +95,7 @@ export const rows = {
         this.pick(() =>
           o.audioOnly
             ? download({ ...it, opt: i }, settings.askWhere, v)
-            : withSubs(it, v, (dest) => download({ ...it, opt: i }, dest, v), i),
+            : withSubs(it, v, (dest, subs) => download({ ...it, opt: i }, dest, v, subs), i),
         ),
       );
     });

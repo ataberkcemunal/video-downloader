@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseM3U8 } from '../../src/manifest/m3u8.js';
 import { makeDemuxer, sniff } from '../../src/media/index.js';
-import { Mp4Writer } from '../../src/media/mp4-writer.js';
+import { Mp4Writer, packLang, textSamples } from '../../src/media/mp4-writer.js';
 import { box, cat, str, u32, zeros } from '../../src/core/bytes.js';
 
 const base = 'https://cdn.example/a/index.m3u8';
@@ -108,4 +108,25 @@ test('Mp4Writer: a re-fetched range replaces the old samples', async () => {
   );
   assert.equal(duration, 0.32);
   assert.ok(cat(chunks).length > 0);
+});
+
+test('embedded subtitles: gaps are filled, overlaps are merged, tags are dropped', () => {
+  const c = (start, end, text) => ({ start, end, text });
+  assert.deepEqual(
+    textSamples([c(1, 3, '<i>a</i>'), c(2, 4, 'b'), c(-1, 0.5, 'z'), c(9, 12, 'son'), c(20, 21, 'x')], 10000).map((s) => [
+      s.t,
+      s.d,
+      s.text,
+    ]),
+    [
+      [0, 500, 'z'],
+      [500, 500, ''],
+      [1000, 1000, 'a'],
+      [2000, 1000, 'a\nb'],
+      [3000, 1000, 'b'],
+      [4000, 5000, ''],
+      [9000, 1000, 'son'],
+    ],
+  );
+  assert.deepEqual(['en', 'pt-BR', 'tur', '', 'xx'].map(packLang), [0x15c7, 0x41f2, 0x52b2, 0x55c4, 0x55c4]);
 });

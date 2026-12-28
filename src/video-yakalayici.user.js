@@ -1,8 +1,7 @@
 // ==UserScript==
-// @name         Video Yakalayıcı
-// @name:en      Video Downloader
+// @name         Video Downloader
 // @namespace    video-yakalayici
-// @version      1.9.1
+// @version      1.9.2
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -1004,7 +1003,7 @@
           t.rescue();
           saved = true;
         } catch (e) {
-          console.warn('[Video Yakalayıcı]', e);
+          console.warn('[Video Downloader]', e);
         }
     // Kullanıcı sayfada kalmayı seçerse çalışır.
     if (saved)
@@ -2857,7 +2856,7 @@
    * üst sayfa imzalı video adreslerini okuyamaz, kimse sahte kayıt gönderemez.
    * Güvensiz (HTTP) sayfalarda WebCrypto yoktur; mesajlar orada açık gider.
    */
-  const TAG = '__videoYakalayici';
+  const TAG = '__videoDownloader';
   let keyPromise = null;
   function sharedKey() {
     let raw = GM_getValue('frameKey', null);
@@ -4835,7 +4834,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       task.status = e instanceof AbortedError ? 'cancel' : 'err';
       if (task.status === 'err') {
         task.note = e.message;
-        console.warn('[Video Yakalayıcı]', e);
+        console.warn('[Video Downloader]', e);
       }
     }
     task.ac.abort(); // geride kalan istekler boşuna sürmesin
@@ -5022,7 +5021,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
     if (dest === null) return undefined;
     const main = run(dest);
-    downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Yakalayıcı]', e));
+    downloadSubs(want, it, v, list, dest, opt, true).catch((e) => console.warn('[Video Downloader]', e));
     return main;
   }
   /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
@@ -5398,7 +5397,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         );
       this.top.firstChild.textContent = vids.length
         ? L(`${vids.length} video`, `${vids.length} ${vids.length === 1 ? 'video' : 'videos'}`)
-        : L('Video Yakalayıcı', 'Video Downloader');
+        : 'Video Downloader';
       const cards = vids.map((v) => this.card(v));
       this.updateEl ||= h('div', {});
       this.fill(this.updateEl, `u${newVersion()}`, () => [this.updateRow()]);
@@ -5899,7 +5898,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         const t = await run();
         if (t?.status === 'err') this.toast(t.note);
       } catch (e) {
-        console.warn('[Video Yakalayıcı]', e);
+        console.warn('[Video Downloader]', e);
         this.toast(e.message || L('Beklenmeyen bir hata oluştu', 'Something went wrong'));
       }
     },
@@ -6320,7 +6319,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       this.dock.lastChild.hidden = !IS_TOP || !list.length;
       if (this.dockOpen === 'panel') {
         this.dockMenu.setAttribute('role', 'dialog');
-        this.dockMenu.setAttribute('aria-label', L('Video Yakalayıcı', 'Video Downloader'));
+        this.dockMenu.setAttribute('aria-label', 'Video Downloader');
       } else for (const a of ['role', 'aria-label']) this.dockMenu.removeAttribute(a);
       this.dockGo.setAttribute('aria-expanded', String(this.dockOpen === 'tasks'));
       this.dockMenu.className = this.dockOpen === 'panel' ? 'menu panel glass' : 'menu glass';

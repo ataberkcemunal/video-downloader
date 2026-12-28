@@ -26,6 +26,8 @@ const MIME = {
   webm: 'video/webm',
 };
 let flaky = 0;
+/** Süreli adresler: ikinci ve dördüncü parçadan sonra eski anahtar geçersiz olur */
+const expiry = { token: 1, served: 0, denied: 0 };
 const liveStart = {}; // her canlı test kendi saatiyle başlar
 const hits = [];
 const yeni = [];
@@ -104,6 +106,14 @@ function serve(req, res, cdn) {
   if (!fs.existsSync(file)) {
     res.writeHead(404);
     return res.end();
+  }
+  if (u.searchParams.has('exp')) {
+    if (+u.searchParams.get('exp') !== expiry.token) {
+      expiry.denied++;
+      res.writeHead(403);
+      return res.end();
+    }
+    if (++expiry.served % 2 === 0 && expiry.token < 3) expiry.token++;
   }
   if (u.searchParams.has('flaky') && ++flaky % 3 === 0) {
     res.writeHead(503);
@@ -267,7 +277,7 @@ async function open(page, locale = 'tr-TR', store = null, own = null) {
   p.errs = [];
   p.on('pageerror', (e) => p.errs.push(e.message));
   p.on('console', (m) => {
-    if (/Video Yakalayıcı/.test(m.text())) p.errs.push(m.text());
+    if (/\[Video Downloader\]/.test(m.text())) p.errs.push(m.text());
   });
   await ctx.exposeFunction('__gm', async ({ url, headers }) => {
     try {
@@ -988,7 +998,7 @@ for (const [id, page, start, act] of [
       // Kapanan sayfanın indirme olayı Playwright'a her zaman ulaşmaz; diske inen dosyaya bakılır.
       if (act === 'close') await p.close({ runBeforeUnload: true });
       else p.reload().catch(() => {});
-      const files = () => fs.readdirSync(dir).filter((x) => fs.statSync(path.join(dir, x)).size > 1000);
+      const files = () => fs.readdirSync(dir).filter((x) => fs.statSync(path.join(dir, x), { throwIfNoEntry: false })?.size > 1000);
       await until(() => files().length);
       await new Promise((r) => setTimeout(r, 500));
       fs.copyFileSync(path.join(dir, files()[0]), f);
@@ -1629,15 +1639,15 @@ test('cerceve-mesaji-muhurlu', async () => {
     f.src = 'http://127.0.0.1:8801/ts.html';
     document.body.append(f);
     for (const m of [
-      { __videoYakalayici: 1, type: 'direct', url: 'http://banka.example/x.mp4' },
-      { __videoYakalayici: 1, json: '{"type":"direct","url":"http://banka.example/x.mp4"}' },
-      { __videoYakalayici: 1, iv: new Uint8Array(12), data: new ArrayBuffer(64) },
+      { __videoDownloader: 1, type: 'direct', url: 'http://banka.example/x.mp4' },
+      { __videoDownloader: 1, json: '{"type":"direct","url":"http://banka.example/x.mp4"}' },
+      { __videoDownloader: 1, iv: new Uint8Array(12), data: new ArrayBuffer(64) },
     ])
       postMessage(m, '*');
   });
   await waitItem(p, 'hls');
   const r = await p.evaluate(() => ({
-    open: __msg.some((m) => m.iv && m.data && Object.keys(m).join() === '__videoYakalayici,iv,data'),
+    open: __msg.some((m) => m.iv && m.data && Object.keys(m).join() === '__videoDownloader,iv,data'),
     leak: __msg.some((m) => JSON.stringify(m).includes('master.m3u8')),
     fake: [...__vy.items.values()].some((i) => i.url.includes('banka')),
   }));
@@ -1727,7 +1737,7 @@ test('klavye-ve-ekran-okuyucu', async () => {
     __vy.ui.dockMenu.getAttribute('aria-label'),
     __vy.ui.toasts.getAttribute('role'),
   ]);
-  assert(panel.join() === 'dialog,Video Yakalayıcı,status', panel.join());
+  assert(panel.join() === 'dialog,Video Downloader,status', panel.join());
   assert(/^go/.test(await at()), `odak panelde değil: ${await at()}`);
   const bad = await p.evaluate(
     () =>
@@ -1790,10 +1800,10 @@ test('arayuz-durumlari', async (id) => {
     __vy.ui.render();
     await new Promise((r) => setTimeout(r, 200));
     const live = __vy.ui.pins.get(v).go.title;
+    const pin = __vy.ui.pins.get(v);
     Object.assign(t, { status: 'run', live: false, waitNote: 'x' });
-    __vy.ui.render();
-    await new Promise((r) => setTimeout(r, 200));
-    window.__hold = `${__vy.ui.pins.get(v).go.title}|${__vy.ui.pins.get(v).className || ''}`;
+    __vy.ui.paintGo(pin, v, 'pin');
+    window.__hold = pin.go.title;
     Object.assign(t, { status: 'pause', waitNote: '', total: 10, done: 4 });
     __vy.ui.closeMenus();
     __vy.ui.dockGo.click();
@@ -2057,25 +2067,17 @@ test('altyazi-gomulemezse-video-iner', async (id) => {
 test('suresi-dolan-adres-yenilenir', async (id) => {
   const p = await open('ts.html');
   await waitItem(p, 'hls');
-  let token = 1,
-    served = 0,
-    denied = 0;
   const { f } = await grab(p, id, async (q) => {
     await q.route(/\.m3u8/, async (x) => {
       const res = await x.fetch();
-      await x.fulfill({ response: res, body: (await res.text()).replace(/^([^#\s]\S*\.ts)$/gm, `$1?t=${token}`) });
-    });
-    await q.route(/\.ts\?t=/, (x) => {
-      if (!x.request().url().endsWith(`t=${token}`)) return (denied++, x.fulfill({ status: 403, body: '' }));
-      if (++served % 2 === 0 && token < 3) token++;
-      return x.continue();
+      await x.fulfill({ response: res, body: (await res.text()).replace(/^([^#\s]\S*\.ts)$/gm, `$1?exp=${expiry.token}`) });
     });
     await dl('hls')(q);
   });
-  assert(token === 3 && denied > 0, `${token} ${denied}`);
+  assert(expiry.token === 3 && expiry.denied > 1, JSON.stringify(expiry));
   const r = verify(f);
   assert(!r.bad.length, r.bad.join('; '));
-  return `${r.info} · ${denied} ret`;
+  return `${r.info} · ${expiry.denied} ret`;
 });
 test('kesinti-kendiliginden-surer', async (id) => {
   const p = await open('ts.html');

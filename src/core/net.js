@@ -1,7 +1,7 @@
 import { cat, zeros } from './bytes.js';
 import { L, nativeFetch } from './env.js';
 import { isPrivateHost, sameSite } from './site.js';
-import { AbortedError, HttpError, hostOf, isHttp, originOf } from './util.js';
+import { AbortedError, HttpError, hostOf, isHttp, originOf, sleep } from './util.js';
 
 export const route = {}; // origin → son başarılı yöntem
 const parseHeaders = (s) => {
@@ -51,7 +51,7 @@ async function viaPage(url, o, credentials) {
   }
   if (!r.ok) {
     r.body?.cancel().catch(() => {});
-    throw new HttpError(r.status);
+    throw new HttpError(r.status, r.headers.get('retry-after') || '');
   }
   const headers = Object.fromEntries(r.headers);
   if (o.headOnly) {
@@ -142,7 +142,7 @@ function viaGM(url, o) {
         if (strayed(r)) return;
         live(r);
         if (reading) return;
-        if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status));
+        if (r.status >= 400 || !r.status) return finish(rej, new HttpError(r.status, parseHeaders(r.responseHeaders)['retry-after']));
         const data = r.response ? new Uint8Array(r.response) : zeros(0);
         if (data.length > seen) o.onBytes?.(data.length - seen);
         finish(res, { status: r.status, headers: parseHeaders(r.responseHeaders), data });
@@ -177,10 +177,30 @@ export async function request(url, o = {}) {
   }
   throw err;
 }
-export const getText = async (url, o) => new TextDecoder().decode((await request(url, o)).data);
+/** Kısa süreli ağ hatasında işi birkaç kez yineler. */
+export async function retrying(run, signal, waits = [700, 2500]) {
+  for (const ms of waits) {
+    try {
+      return await run();
+    } catch (e) {
+      if (!(e instanceof HttpError) || !e.passing || signal?.aborted) throw e;
+      await sleep(Math.max(ms, Math.min(e.wait, 10000)));
+      if (signal?.aborted) throw new AbortedError();
+    }
+  }
+  return run();
+}
+export const getText = async (url, o = {}) => new TextDecoder().decode((await retrying(() => request(url, o), o.signal, o.waits)).data);
 
-export async function probe(url, referer, signal) {
-  let best = null;
+/** Geçici hatada yineler: "parçalı iniyor mu?" sorusu cevapsız kalırsa kopan indirme sürdürülemez. */
+export const firmProbe = (url, referer, signal) =>
+  retrying(() => probe(url, referer, signal, true), signal).catch((e) => {
+    if (e instanceof HttpError) return probe(url, referer, signal);
+    throw e;
+  });
+export async function probe(url, referer, signal, strict = false) {
+  let best = null,
+    err = null;
   for (const prefer of originOf(url) === location.origin ? ['page', 'gm'] : ['gm', 'page']) {
     try {
       const r = await request(url, { prefer, range: [0, 0], headOnly: true, referer, signal });
@@ -194,7 +214,9 @@ export async function probe(url, referer, signal) {
       best = best && best.size ? best : res;
     } catch (e) {
       if (e instanceof AbortedError) throw e;
+      if (!err?.status) err = e;
     }
   }
+  if (strict && !best && err) throw err;
   return best || { ranged: false, size: 0, type: '' };
 }

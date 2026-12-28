@@ -1,4 +1,4 @@
-import { L } from './env.js';
+import { L, W } from './env.js';
 import { request, route } from './net.js';
 import { AbortedError, HttpError, originOf, sleep } from './util.js';
 import { view } from './view.js';
@@ -6,6 +6,8 @@ import { settings } from '../settings.js';
 
 /** @type {Task[]} */
 export const tasks = [];
+/** Kendiliğinden yeniden deneme süreleri (ms); dolunca görev duraklar. */
+export const PATIENCE = { quick: 400, passing: 10 * 60e3, denied: 60e3, side: 60e3 };
 export class Task {
   /** @type {'run'|'pause'|'done'|'err'|'cancel'} */
   status = 'run';
@@ -40,14 +42,23 @@ export class Task {
   rescue = null;
   /** @type {HTMLElement | null} Arayüzdeki satırı */
   box = null;
+  /** Sunucu isteği sınırlarsa azaltılan paralel istek sayısı */
+  slots = Infinity;
+  slowedAt = 0;
+  /** Bu ana dek yeni istek gönderilmez */
+  coolUntil = 0;
+  /** Görevi kullanıcı değil, ağ hatası duraklattı */
+  byError = false;
+  waitNote = '';
   stopR = () => {};
-  constructor(title) {
+  /** @param {string} title @param {boolean} listed Arayüzde satırı olsun mu? */
+  constructor(title, listed = true) {
     this.title = title;
     /** @type {Promise<any>} */
     this.stopP = new Promise((r) => {
       this.stopR = () => r(undefined);
     });
-    tasks.unshift(this);
+    if (listed) tasks.unshift(this);
     view.changed();
   }
   get signal() {
@@ -64,6 +75,7 @@ export class Task {
     view.changed();
   }
   resume() {
+    this.byError = false;
     if (this.status === 'pause') {
       this.status = 'run';
       this.note = '';
@@ -99,10 +111,30 @@ export class Task {
     const a = this.log.filter((x) => t - x[0] < 4000);
     return a.length ? a.reduce((s, x) => s + x[1], 0) / Math.max(1, Math.min(4, (t - this.started) / 1000)) : 0;
   }
-  /** Yeniden denemeli istek; ısrarla başarısızsa görevi duraklatır, "Devam" ile kaldığı yerden sürer. */
+  /** Bekler; "Devam", "Bitir", iptal ya da bağlantının geri gelmesi beklemeyi keser. */
+  nap(ms) {
+    return Promise.race([sleep(ms), this.stopP, new Promise((r) => this.waiters.push(() => r(undefined)))]);
+  }
+  /** Sunucu "çok istek" dediğinde paralel isteği yarılar. Aynı anda düşen istekler bir kez sayılır. */
+  slowDown(wait) {
+    const now = Date.now();
+    this.coolUntil = Math.max(this.coolUntil, now + wait);
+    if (now - this.slowedAt < 3000) return;
+    this.slowedAt = now;
+    this.slots = Math.max(1, Math.floor(Math.min(this.slots, settings.threads) / 2));
+  }
+  /**
+   * Yeniden denemeli istek. Geçici hatada dakikalarca kendiliğinden dener; düzelmezse
+   * görevi duraklatır, "Devam" ile kaldığı yerden sürer.
+   */
   async get(url, o = {}) {
+    let since = 0;
     for (let i = 0; ; i++) {
       await this.gate();
+      while (this.coolUntil > Date.now() && !this.stopped) {
+        await this.nap(this.coolUntil - Date.now());
+        await this.gate();
+      }
       let got = 0;
       try {
         const r = await request(url, {
@@ -118,24 +150,44 @@ export class Task {
           if (r.data.length <= o.range[1]) throw new HttpError(0);
           r.data = r.data.subarray(o.range[0], o.range[1] + 1);
         }
+        if (this.waitNote && this.note === this.waitNote) this.note = '';
+        this.waitNote = '';
         return r.data;
       } catch (e) {
         this.bytes -= got;
         if (!(e instanceof HttpError)) throw e;
-        if (e.status === 403 || e.status === 401) delete route[originOf(url)];
+        const denied = e.status === 403 || e.status === 401;
+        if (denied) delete route[originOf(url)];
         if (o.optional && (e.status === 404 || e.status === 410)) return null;
         if (this.stopped || this.signal.aborted) throw new AbortedError();
+        if (e.status === 429 || e.status === 503) this.slowDown(e.wait);
+        const now = Date.now();
+        since ||= now;
+        const patience = Math.min(e.passing ? PATIENCE.passing : denied ? PATIENCE.denied : 0, this.side ? PATIENCE.side : Infinity);
         if (i < 4) {
-          await Promise.race([sleep(400 * 2 ** i), this.stopP]);
+          await this.nap(Math.max(e.wait, PATIENCE.quick * 2 ** i));
+          continue;
+        }
+        if (now - since < patience) {
+          this.waitNote = L(`${e.message}. Kendiliğinden yeniden deneniyor…`, `${e.message}. Retrying automatically…`);
+          if (this.status === 'run') this.note = this.waitNote;
+          view.changed();
+          await this.nap(Math.max(e.wait, Math.min(30000, PATIENCE.quick * 2 ** i)));
           continue;
         }
         if (this.side) throw e;
         this.pause(L(`${e.message}. “Devam” ile yeniden dene.`, `${e.message}. Choose “Resume” to try again.`));
+        this.byError = this.status === 'pause' && e.passing;
         i = -1;
+        since = 0;
       }
     }
   }
 }
+/** Bağlantı geri gelince bekleyen ve ağ hatasıyla duraklamış indirmeler hemen sürer. */
+W.addEventListener?.('online', () => {
+  for (const t of tasks) if (t.status === 'run' || t.byError) t.resume();
+});
 
 /** İşleri n paralel yürütür, sonuçları sırayla tüketir. */
 export async function pool(task, gen, work, consume) {
@@ -152,10 +204,10 @@ export async function pool(task, gen, work, consume) {
   };
   const halted = () => over || task.stopped || task.signal.aborted;
   const changed = () => Promise.race([new Promise((r) => waiters.push(r)), task.stopP]);
-  const n = Math.max(1, settings.threads);
+  const limit = () => Math.max(1, Math.min(settings.threads, task.slots));
   (async () => {
     for await (const job of gen) {
-      while ((active >= n || q.length >= n * 3) && !halted()) await changed();
+      while ((active >= limit() || q.length >= limit() * 3) && !halted()) await changed();
       if (halted()) break;
       active++;
       const slot = { job };

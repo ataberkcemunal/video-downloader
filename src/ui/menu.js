@@ -1,4 +1,4 @@
-import { download, downloadSubs, grabAll, recordCapture, withSubs } from '../actions.js';
+import { canEmbed, download, downloadSubs, grabAll, recordCapture, withSubs } from '../actions.js';
 import { mseList } from '../capture.js';
 import { L } from '../core/env.js';
 import { trackLabel } from '../core/lang.js';
@@ -68,7 +68,7 @@ export const menu = {
           this.row(
             L('Oynatıcı akışından indir', 'Download player stream'),
             now,
-            this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
+            this.pick(() => withSubs(it, v, (dest, embed) => grabAll(cap, v, dest, embed))),
             L('Bağlantı çalışmazsa kullan', 'Use this if the link doesn’t work'),
             whole(cap, v),
           ),
@@ -146,6 +146,17 @@ export const menu = {
                 },
               ),
             );
+          if (picked && canEmbed(it))
+            out.push(
+              this.check(
+                'embedSubs',
+                L('Videoya göm', 'Put inside the video'),
+                L(
+                  'Ayrı dosya yerine tek MP4 iner; altyazı oynatıcıdan açılıp kapatılır',
+                  'Saves one MP4 instead of a separate file. Turn the subtitles on or off in your player',
+                ),
+              ),
+            );
           if (out.length) out.push(h('hr', {}));
         }
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
@@ -156,7 +167,7 @@ export const menu = {
             this.row(
               L('Şu anki kalite', 'Current quality'),
               now,
-              this.pick(() => withSubs(it, v, (dest) => grabAll(cap, v, dest))),
+              this.pick(() => withSubs(it, v, (dest, embed) => grabAll(cap, v, dest, embed))),
               L('Kaliteyi değiştirmek için önce oynatıcıdan seç', 'To change the quality, choose it in the player first'),
               whole(cap, v),
             ),

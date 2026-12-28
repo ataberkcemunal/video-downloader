@@ -220,8 +220,8 @@ export const pickSubs = (list, v) => {
 };
 
 // ── İndirme ──
-/** Altyazıyı indirip SRT olarak yazar. `it`: HLS saatini hizalamak için videonun kaydı. */
-export async function downloadSub(task, sub, sink, name, referer, it) {
+/** Altyazıyı indirip satırlarını verir. `it`: HLS saatini hizalamak için videonun kaydı. */
+export async function readSub(task, sub, referer, it) {
   const reader = new CueReader(sub.lang),
     cues = [];
   let segs = [{ url: sub.url, time: 0 }];
@@ -276,7 +276,11 @@ export async function downloadSub(task, sub, sink, name, referer, it) {
         ? L('Altyazı dosyası sunucuda bulunamadı', 'The subtitle file wasn’t found on the server')
         : L('Altyazı boş ya da biçimi tanınmıyor', 'The subtitle is empty or its format isn’t recognized'),
     );
-  await sink.write(new TextEncoder().encode(toSrt(list)));
+  return list;
+}
+export async function saveSrt(cues, sink, name) {
+  await sink.write(new TextEncoder().encode(toSrt(cues)));
   await sink.close(name, mimeOf('srt'));
 }
+export const downloadSub = async (task, sub, sink, name, referer, it) => saveSrt(await readSub(task, sub, referer, it), sink, name);
 export const isSubUrl = (url) => SUB_EXT.test(extOf(url));

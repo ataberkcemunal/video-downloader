@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isPrivateHost, sameSite, siteOf } from '../../src/core/site.js';
-import { request } from '../../src/core/net.js';
+import { getText, request } from '../../src/core/net.js';
 import { readText, safeName } from '../../src/core/util.js';
-import { pool, Task, tasks } from '../../src/core/tasks.js';
+import { PATIENCE, pool, Task, tasks } from '../../src/core/tasks.js';
 import { extOfMime } from '../../src/core/sinks.js';
 import { saveSetting, setDisabled, settings } from '../../src/settings.js';
 import { shellQuote } from '../../src/ui/dom.js';
@@ -77,6 +77,7 @@ test('settings survive corrupt storage and writes from another tab', () => {
     askWhere: true,
     audioLang: '',
     subLang: '',
+    embedSubs: false,
     mse: true,
     mseLimitMB: 1024,
     notify: true,
@@ -214,4 +215,86 @@ test('copied commands cannot be broken out of', () => {
   const win = shellQuote(evil, true);
   assert.match(win, /^"[^"$`]*"$/);
   assert.ok(win.includes('&c=1'));
+});
+
+/** Runs `run` against a server whose nth answer is `answer(n)`; waits are shortened. */
+async function withAnswers(answer, run) {
+  const old = globalThis.GM_xmlhttpRequest,
+    was = { ...PATIENCE };
+  let n = 0;
+  PATIENCE.quick = 2;
+  globalThis.GM_xmlhttpRequest = (o) => {
+    const r = { responseHeaders: '', response: new Uint8Array([7]).buffer, ...answer(++n) };
+    setTimeout(() => (r.status ? o.onload(r) : o.onerror(r)), 0);
+    return { abort() {} };
+  };
+  try {
+    await run(() => n);
+  } finally {
+    globalThis.GM_xmlhttpRequest = old;
+    Object.assign(PATIENCE, was);
+    tasks.length = 0;
+  }
+}
+const SEG = 'http://cdn.example/x.ts';
+test('a passing error is retried without pausing; the note is cleared afterwards', async () => {
+  await withAnswers(
+    (n) => ({ status: n < 8 ? [0, 500, 502][n % 3] : 200 }),
+    async (count) => {
+      const t = new Task('r'),
+        seen = new Set();
+      const paused = t.pause.bind(t);
+      t.pause = (x) => (seen.add('pause'), paused(x));
+      assert.deepEqual([...(await t.get(SEG))], [7]);
+      assert.equal(count(), 8);
+      assert.deepEqual([[...seen], t.status, t.note], [[], 'run', '']);
+    },
+  );
+});
+test('a missing file still pauses, and an endless outage pauses in the end', async () => {
+  for (const status of [404, 500]) {
+    await withAnswers(
+      () => ({ status }),
+      async (count) => {
+        PATIENCE.passing = 30;
+        const t = new Task('p');
+        const run = t.get(SEG);
+        while (t.status === 'run') await wait(5);
+        assert.equal(t.status, 'pause');
+        assert.equal(t.byError, status === 500);
+        if (status === 404) assert.equal(count(), 5);
+        t.cancel();
+        await assert.rejects(run);
+      },
+    );
+  }
+});
+test('rate limits: Retry-After is honoured and parallel requests are halved once', async () => {
+  saveSetting({ threads: 6 });
+  await withAnswers(
+    (n) => (n <= 3 ? { status: 429, responseHeaders: 'Retry-After: 0.2\r\n' } : { status: 200 }),
+    async () => {
+      const t = new Task('l'),
+        at = Date.now();
+      await Promise.all([1, 2, 3].map(() => t.get(SEG)));
+      assert.ok(Date.now() - at >= 190, `${Date.now() - at} ms`);
+      assert.equal(t.slots, 3);
+    },
+  );
+});
+test('playlists are retried on passing errors only', async () => {
+  await withAnswers(
+    (n) => ({ status: n === 1 ? 503 : 200 }),
+    async (count) => {
+      await getText(SEG, { waits: [1, 1] });
+      assert.equal(count(), 2);
+    },
+  );
+  await withAnswers(
+    () => ({ status: 404 }),
+    async (count) => {
+      await assert.rejects(getText(SEG, { waits: [1, 1] }));
+      assert.equal(count(), 1);
+    },
+  );
 });

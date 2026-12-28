@@ -247,7 +247,7 @@ function release(cap, rec, e, data) {
  * Yakalanan veriyi dosyaya yazar. `live` ise durmaz: oynatıcıya yeni gelen veriyi, kullanıcı bitirene
  * ya da yayın kapanana dek ekler. MP4'e çevrilemeyen izler özgün biçimiyle ayrı dosyalara yazılır.
  */
-export async function downloadCapture(task, cap, sink, name, live = false) {
+export async function downloadCapture(task, cap, sink, name, live = false, embed = null) {
   cap.busy = true;
   task.live = live;
   const state = new Map(),
@@ -343,6 +343,7 @@ export async function downloadCapture(task, cap, sink, name, live = false) {
       return;
     }
     for (const [r, s] of state) for (const b of s.dem.flush()) await w.addBatch(cap.buffers.indexOf(r), b, s.off);
+    await embed?.(w);
     const { tracks, duration } = await w.finish();
     if (tracks.some((t) => t.entries.length > 1))
       task.warn ||= L(

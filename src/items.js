@@ -189,6 +189,43 @@ export async function buildSources(it) {
   return list;
 }
 
+/** Yayın listesini yeniden okuyup aynı kalite ve sesin kaynaklarını verir; adreslerin süresi dolunca kullanılır. */
+export async function* renewSources(it) {
+  const path = (u) => u.split(/[?#]/)[0],
+    was = { ...it, aud: pickAudio(it) },
+    o = it.opts[it.opt];
+  // Oynatıcı listeyi yeni adresle yeniden yüklemiş olabilir.
+  const later = [...items.values()].filter((x) => x.type === it.type && x.key !== it.key && path(x.url) === path(it.url)).reverse();
+  for (const { url } of [it, ...later]) {
+    if (!isHttp(url)) continue;
+    const next = { ...was, url, text: '', state: 'new', master: null, mpd: null, opts: null, drm: false };
+    await resolveItem(next);
+    const n = next.opts?.[it.opt];
+    if (next.state !== 'ok' || next.drm || next.opts.length !== it.opts.length || n.h !== o.h || n.bw !== o.bw) continue;
+    if (audiosFor(next).length !== audiosFor(it).length) continue;
+    yield await buildSources(next).catch(() => []);
+  }
+  // Ana liste artık açılmıyorsa kalitenin kendi listesi yeterli olabilir.
+  if (!it.mpd) yield await buildSources(was).catch(() => []);
+}
+/** Eski parça adresi → yenisi. Listeler parça parça aynı değilse null: başka görüntü karışmasın. */
+export function matchUrls(old, fresh) {
+  const map = new Map();
+  for (const a of old) {
+    const b = fresh.find((s) => s.key === a.key);
+    if (b?.segs.length !== a.segs.length) return null;
+    for (const [i, x] of a.segs.entries()) {
+      const y = b.segs[i];
+      if (Math.abs((x.dur || 0) - (y.dur || 0)) > 0.01 || String(x.range) !== String(y.range) || !x.map !== !y.map || !x.key !== !y.key)
+        return null;
+      map.set(x.url, y.url);
+      if (x.map) map.set(x.map.url, y.map.url);
+      if (x.key) map.set(x.key.url, y.key.url);
+    }
+  }
+  return map;
+}
+
 // ── Hangi kayıt hangi videoya ait? ──
 export const srcItem = (v) => {
   for (const u of [v.currentSrc, v.src, ...[...v.querySelectorAll('source')].map((s) => s.src)]) {

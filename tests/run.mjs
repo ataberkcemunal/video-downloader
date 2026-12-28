@@ -1790,12 +1790,17 @@ test('arayuz-durumlari', async (id) => {
     __vy.ui.render();
     await new Promise((r) => setTimeout(r, 200));
     const live = __vy.ui.pins.get(v).go.title;
-    Object.assign(t, { live: false, total: 10, done: 4 });
+    Object.assign(t, { status: 'run', live: false, waitNote: 'x' });
+    __vy.ui.render();
+    await new Promise((r) => setTimeout(r, 200));
+    window.__hold = `${__vy.ui.pins.get(v).go.title}|${__vy.ui.pins.get(v).className || ''}`;
+    Object.assign(t, { status: 'pause', waitNote: '', total: 10, done: 4 });
     __vy.ui.closeMenus();
     __vy.ui.dockGo.click();
     const bar = __vy.ui.dockMenu.querySelector('[role=progressbar]');
     return [live, __vy.ui.dockGo.getAttribute('aria-expanded'), bar?.getAttribute('aria-valuenow')];
   });
+  assert(/^Bağlantı bekleniyor/.test(await p.evaluate(() => window.__hold)), await p.evaluate(() => window.__hold));
   assert(/bitirip kaydetmek/.test(held[0]) && held[1] === 'true' && held[2] === '40', JSON.stringify(held));
   await p.evaluate(() => __vy.ui.dockMenu.querySelector('button').focus());
   await p.keyboard.press('Escape');
@@ -2048,6 +2053,30 @@ test('altyazi-gomulemezse-video-iner', async (id) => {
   assert(!r.bad.length && !innerSubs(Object.values(got)[0]).length, r.bad.join('; '));
 });
 // Sunucu 12 sn boyunca 503 verir: eskiden "!" ile dururdu.
+// Adreslerin süresi indirme ortasında iki kez dolar; liste yeniden okunup kaldığı yerden sürülür.
+test('suresi-dolan-adres-yenilenir', async (id) => {
+  const p = await open('ts.html');
+  await waitItem(p, 'hls');
+  let token = 1,
+    served = 0,
+    denied = 0;
+  const { f } = await grab(p, id, async (q) => {
+    await q.route(/\.m3u8/, async (x) => {
+      const res = await x.fetch();
+      await x.fulfill({ response: res, body: (await res.text()).replace(/^([^#\s]\S*\.ts)$/gm, `$1?t=${token}`) });
+    });
+    await q.route(/\.ts\?t=/, (x) => {
+      if (!x.request().url().endsWith(`t=${token}`)) return (denied++, x.fulfill({ status: 403, body: '' }));
+      if (++served % 2 === 0 && token < 3) token++;
+      return x.continue();
+    });
+    await dl('hls')(q);
+  });
+  assert(token === 3 && denied > 0, `${token} ${denied}`);
+  const r = verify(f);
+  assert(!r.bad.length, r.bad.join('; '));
+  return `${r.info} · ${denied} ret`;
+});
 test('kesinti-kendiliginden-surer', async (id) => {
   const p = await open('ts.html');
   await waitItem(p, 'hls');
@@ -2111,7 +2140,7 @@ for (const [id, page, store, want] of [
       return [s.selectedOptions[0].text, [...s.options].map((o) => o.text).join()];
     });
     await shot(p, key);
-    assert(sel[0] === (want === 'tr' ? 'Türkçe' : 'Original Audio') && sel[1] === 'Original Audio,Türkçe', sel.join('|'));
+    assert(sel[0] === (want === 'tr' ? 'Türkçe' : 'Özgün ses · İngilizce') && sel[1] === 'Özgün ses · İngilizce,Türkçe', sel.join('|'));
     const { f } = await grab(p, key, async (q) => {
       const urls = [];
       q.on('request', (r) => urls.push(r.url()));

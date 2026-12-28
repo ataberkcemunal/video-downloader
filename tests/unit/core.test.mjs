@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isPrivateHost, sameSite, siteOf } from '../../src/core/site.js';
-import { getText, request } from '../../src/core/net.js';
+import { getText, request, STALL } from '../../src/core/net.js';
 import { readText, safeName } from '../../src/core/util.js';
 import { PATIENCE, pool, Task, tasks } from '../../src/core/tasks.js';
+import { matchUrls } from '../../src/items.js';
 import { extOfMime } from '../../src/core/sinks.js';
 import { saveSetting, setDisabled, settings } from '../../src/settings.js';
 import { shellQuote } from '../../src/ui/dom.js';
@@ -297,4 +298,58 @@ test('playlists are retried on passing errors only', async () => {
       assert.equal(count(), 1);
     },
   );
+});
+
+test('a request that stops sending data is cut and retried', async () => {
+  const old = globalThis.GM_xmlhttpRequest;
+  let n = 0,
+    aborted = 0;
+  STALL.ms = 30;
+  globalThis.GM_xmlhttpRequest = (o) => {
+    if (++n > 1) setTimeout(() => o.onload({ status: 200, responseHeaders: '', response: new Uint8Array([7]).buffer }), 0);
+    return { abort: () => aborted++ };
+  };
+  try {
+    const t = new Task('s');
+    assert.deepEqual([...(await t.get(SEG))], [7]);
+    assert.deepEqual([n, aborted, t.status], [2, 1, 'run']);
+  } finally {
+    STALL.ms = 30000;
+    globalThis.GM_xmlhttpRequest = old;
+    tasks.length = 0;
+  }
+});
+test('expired addresses: parallel requests share one renewal', async () => {
+  const old = globalThis.GM_xmlhttpRequest;
+  let renewals = 0;
+  globalThis.GM_xmlhttpRequest = (o) => {
+    const ok = /t=2/.test(o.url);
+    setTimeout(() => o.onload({ status: ok ? 200 : 403, responseHeaders: '', response: new Uint8Array([7]).buffer }), 0);
+    return { abort() {} };
+  };
+  PATIENCE.quick = 2;
+  try {
+    const t = new Task('e'),
+      urls = [1, 2, 3].map((i) => `http://cdn.example/${i}.ts?t=`);
+    t.renew = async () => {
+      renewals++;
+      await wait(5);
+      return new Map(urls.map((u) => [`${u}1`, `${u}2`]));
+    };
+    for (const d of await Promise.all(urls.map((u) => t.get(`${u}1`)))) assert.deepEqual([...d], [7]);
+    assert.equal(renewals, 1);
+  } finally {
+    PATIENCE.quick = 400;
+    globalThis.GM_xmlhttpRequest = old;
+    tasks.length = 0;
+  }
+});
+test('renewed lists are used only when they describe the same segments', () => {
+  const list = (t, durs) => [
+    { key: 'v', segs: durs.map((dur, i) => ({ dur, url: `https://c/${i}?t=${t}`, key: { url: `https://k?t=${t}` } })) },
+  ];
+  assert.equal(matchUrls(list(1, [4, 4]), list(2, [4, 4])).get('https://c/1?t=1'), 'https://c/1?t=2');
+  assert.equal(matchUrls(list(1, [4, 4]), list(2, [4, 4])).get('https://k?t=1'), 'https://k?t=2');
+  assert.equal(matchUrls(list(1, [4, 4]), list(2, [4, 3])), null);
+  assert.equal(matchUrls(list(1, [4, 4]), list(2, [4])), null);
 });

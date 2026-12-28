@@ -241,7 +241,9 @@ export const pin = {
       : t.status === 'run'
         ? t.live
           ? 'live'
-          : 'run'
+          : t.waitNote
+            ? 'hold'
+            : 'run'
         : t.status === 'pause' && t.live
           ? 'held'
           : t.status;
@@ -252,6 +254,14 @@ export const pin = {
         rec: ['idle rec', 'rec', L('Canlı yayını kaydet', 'Record live stream')],
         wait: ['busy spin', 'down', L('Hazırlanıyor', 'Preparing')],
         run: ['busy', 'down', L('İniyor — ayrıntı için tıkla', 'Downloading. Click for details')],
+        hold: [
+          'busy spin',
+          'down',
+          L(
+            'Bağlantı bekleniyor, kendiliğinden sürecek — ayrıntı için tıkla',
+            'Waiting for the connection. It will continue by itself. Click for details',
+          ),
+        ],
         live: ['busy spin', 'stop', L('Kaydediliyor — bitirmek için tıkla', 'Recording. Click to finish')],
         pause: ['bad', 'bad', L('Duraklatıldı — ayrıntı için tıkla', 'Paused. Click for details')],
         held: ['bad', 'bad', L('Duraklatıldı — bitirip kaydetmek için tıkla', 'Paused. Click to finish and save')],
@@ -262,7 +272,7 @@ export const pin = {
       b.go.title = tip;
       b.go.setAttribute('aria-label', tip);
       b.go.replaceChildren(icon(ic), ...(cls.startsWith('busy') ? [ring()] : []));
-      if (st === 'wait' || st === 'live') setRing(b.go, 0.25);
+      if (st === 'wait' || st === 'live' || st === 'hold') setRing(b.go, 0.25);
     }
     if (st === 'run') setRing(b.go, t.total ? t.done / t.total : 0);
   },

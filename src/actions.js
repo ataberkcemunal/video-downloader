@@ -6,7 +6,20 @@ import { Task } from './core/tasks.js';
 import { AbortedError, DrmError, extOf, safeName, sleep } from './core/util.js';
 import { view } from './core/view.js';
 import { downloadDirect, downloadLive, downloadStreams } from './download.js';
-import { VIDEO_EXT, buildSources, isLive, itemOf, items, pageVideos, resolveItem, srcItem, streamItem, videoOf } from './items.js';
+import {
+  VIDEO_EXT,
+  buildSources,
+  isLive,
+  itemOf,
+  items,
+  matchUrls,
+  pageVideos,
+  renewSources,
+  resolveItem,
+  srcItem,
+  streamItem,
+  videoOf,
+} from './items.js';
 import { recordItems, scanDom, scanScripts } from './scan.js';
 import { settings } from './settings.js';
 import { downloadSub, identify, readSub, saveSrt, pickSubs, subLabel, subsFor, unread } from './subtitles.js';
@@ -62,6 +75,7 @@ async function launch(name, toDisk, run, el, side = false) {
   }
   task.ac.abort(); // geride kalan istekler boşuna sürmesin
   task.keys = null;
+  task.renew = null;
   if (task.status !== 'err') task.retry = null; // işlev video öğesini bellekte tutar
   task.endedAt = Date.now();
   view.changed();
@@ -180,7 +194,19 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
   const listed = items.get(it.key);
   if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
   const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
-  const run = async (t, s, embed) => downloadStreams(t, await buildSources(it), s, t.title, it.referer, embed);
+  const run = async (t, s, embed) => {
+    const sources = await buildSources(it),
+      old = sources.map(({ key, segs }) => ({ key, segs }));
+    if (!sources.some((x) => x.live))
+      t.renew = async () => {
+        for await (const fresh of renewSources(it)) {
+          const m = matchUrls(old, fresh);
+          if (m && [...m].some(([from, to]) => to !== (t.moved.get(from) || from))) return m;
+        }
+        return null;
+      };
+    return downloadStreams(t, sources, s, t.title, it.referer, embed);
+  };
   return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
 }
 /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */

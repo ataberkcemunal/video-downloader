@@ -81,6 +81,8 @@ npm test           # everything above plus the browser tests
 
 Tests need Node 20.19+, ffmpeg and Google Chrome. The browser tests run the bundled script against generated streams, then check frame count, duration and audio/video sync with ffprobe. To run a single test: `node tests/run.mjs hls-aes`.
 
+GitHub Actions runs all of them on every pull request and every push to `main`. On Linux, set `LC_ALL=C.UTF-8` if the system has no UTF-8 locale.
+
 User-facing strings are written as `L('Turkish', 'English')`; `npm run check` fails if one is left untranslated.
 
 Updates reach users only when the version increases, so bump `version` in `package.json` and run the build.

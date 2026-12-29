@@ -153,6 +153,16 @@ const SUBS = {
   '/alt/kayip.m3u8': () => SUBS['/alt/ses.m3u8']().replace('URI="tr.m3u8"', 'URI="yok-boyle.m3u8"'),
   '/alt/ses.m3u8': () =>
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original Audio",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="en",URI="/sep/a.m3u8?en"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Turkish",AUTOSELECT=YES,LANGUAGE="tr",URI="/sep/a.m3u8?tr"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="tr.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.64001e,mp4a.40.2",AUDIO="a",SUBTITLES="s"\n/sep/v.m3u8\n',
+  '/alt/dolu.m3u8': () =>
+    SUBS['/alt/ses.m3u8']().replace(
+      /#EXT-X-STREAM-INF[^]*/,
+      [1080, 720, 480, 360]
+        .map(
+          (q) =>
+            `#EXT-X-STREAM-INF:BANDWIDTH=${q}000,RESOLUTION=${Math.round((q * 16) / 9)}x${q},CODECS="avc1.64001e,mp4a.40.2",AUDIO="a",SUBTITLES="s"\n/sep/v.m3u8?${q}\n`,
+        )
+        .join(''),
+    ),
   '/alt/tr.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ntr0.vtt\n#EXTINF:4,\ntr1.vtt\n#EXTINF:4,\nyok.vtt\n#EXT-X-ENDLIST\n',
   '/alt/en.m3u8': () => '#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\nen.vtt\n#EXT-X-ENDLIST\n',
   '/alt/en.vtt': vtt('Hello', '00:02.000', '00:03.000'),
@@ -1888,6 +1898,7 @@ PAGES['alt-bozuk.html'] =
 PAGES['alt-kayip.html'] = PAGES['alt-hls.html'].replace(/\/alt\/[\w-]+\.m3u8/, '/alt/kayip.m3u8');
 PAGES['ses.html'] =
   '<!doctype html><meta charset=utf-8><title>Film</title><script src="/mod/hls.js/dist/hls.min.js"></script><video id=v1 controls muted width=640 height=360 style="display:block;margin:40px"></video><script>const h=new Hls({maxBufferLength:6,maxMaxBufferLength:6,...(location.search==="?calan"?{audioPreference:{lang:"tr"}}:{})});h.loadSource("/alt/ses.m3u8");h.attachMedia(v1)</script>';
+PAGES['dolu.html'] = PAGES['ses.html'].replace('/alt/ses.m3u8', '/alt/dolu.m3u8');
 const srtOf = (f) =>
   [...fs.readFileSync(f, 'utf8').matchAll(/00:00:0(\S+) --> 00:00:0(\S+)\n([^]*?)\n(?=\n|$)/g)]
     .map((m) => `${m[1]}>${m[2]} ${m[3].replace(/\n/g, '/')}`)
@@ -2189,6 +2200,36 @@ test('altyazi-yoksa-satir-yok', async () => {
   await openMenu(p);
   const t = (await menuRows(p)).rows.map((r) => r.t);
   assert(t.length > 2 && !t.some((x) => /Altyaz/.test(x)), t.join('|'));
+});
+test('menu-son-satir-kesilmez', async () => {
+  const p = await open('dolu.html');
+  await p.setViewportSize({ width: 900, height: 620 });
+  await openMenu(p);
+  await choose(p, 'Altyazı', 'Türkçe');
+  await shot(p, 'dolu-menu');
+  const t = (await menuRows(p)).rows.map((r) => r.t);
+  assert(
+    ['1080p', '720p', '480p', '360p', 'Yalnızca altyazı', 'Videoya göm'].every((x) => t.some((y) => y.startsWith(x))),
+    t.join('|'),
+  );
+  const m = await p.evaluate(() => {
+    const { menu } = __vy.ui.pins.get(v1),
+      last = [...menu.querySelectorAll('button')].pop();
+    return {
+      text: last.textContent,
+      over: last.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom,
+      bottom: menu.getBoundingClientRect().bottom,
+      full: menu.scrollHeight,
+      seen: menu.clientHeight,
+    };
+  });
+  assert(/^Diğer/.test(m.text) && m.over <= 0 && m.full <= m.seen && m.bottom <= 620, JSON.stringify(m));
+  // Kısa pencerede menü ekrandan taşmaz, kaydırılır.
+  await p.setViewportSize({ width: 900, height: 400 });
+  await p.waitForTimeout(400);
+  const k = await menuRows(p);
+  assert(k.rect[1] >= 0 && k.rect[3] <= 400, `kısa pencerede taştı: ${k.rect}`);
+  return `${m.full}px`;
 });
 test('menu-boslugu-kapatmaz', async () => {
   const p = await open('coklu.html');

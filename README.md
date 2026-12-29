@@ -1,6 +1,6 @@
 # Video Downloader
 
-[![Release](https://img.shields.io/github/v/release/ataberkcemunal/video-downloader)](https://github.com/ataberkcemunal/video-downloader/releases)
+[![Version](https://img.shields.io/github/package-json/v/ataberkcemunal/video-downloader?label=version)](CHANGELOG.md)
 [![Install](https://img.shields.io/badge/Tampermonkey-install-5fe3b3)](https://raw.githubusercontent.com/ataberkcemunal/video-downloader/main/src/video-yakalayici.user.js)
 
 A Tampermonkey userscript that finds the videos on a page and downloads them with one click. It fetches segments in parallel and merges separate audio and video into a single MP4, entirely in the browser. No external libraries, no ffmpeg, no server.

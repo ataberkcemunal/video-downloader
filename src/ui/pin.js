@@ -213,7 +213,7 @@ export const pin = {
             above = r.top / k,
             up = below < 170 && above > below;
           b.menu.className = `menu glass${up ? ' up' : ''}`;
-          b.menu.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
+          b.menu.style.maxHeight = `${Math.min(500, up ? above : below)}px`;
           const w = b.menu.offsetWidth * k; // düğmenin altında ortalı, ekranın dışına taşmadan
           b.menu.style.left = `${(Math.max(6, Math.min(document.documentElement.clientWidth - w - 6, mid - w / 2)) - x) / k}px`;
         }

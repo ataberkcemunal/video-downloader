@@ -567,7 +567,20 @@ test('canli-mediarecorder-h264', async (id) => {
   await waitItem(q, 'direct');
   const { f } = await grabLive(q, id);
   const j = JSON.parse(sh('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-of', 'json', f]).stdout).streams[0];
-  const err = sh('ffmpeg', ['-v', 'error', '-i', f, '-f', 'null', '-']).stderr.trim();
+  // Gerçek zamanlı kareler eşit aralıklı değildir; zamanlar kare hızına yuvarlanmasın.
+  const err = sh('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    f,
+    '-fps_mode',
+    'passthrough',
+    '-enc_time_base',
+    '1:90000',
+    '-f',
+    'null',
+    '-',
+  ]).stderr.trim();
   assert(
     !err && j.codec_name === 'h264' && j.width === 640 && +j.nb_read_packets > 40,
     `${JSON.stringify([j.width, j.nb_read_packets])} ${err}`,

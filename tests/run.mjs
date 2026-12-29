@@ -1897,10 +1897,98 @@ test('dokununca-dugme', async () => {
   await p.waitForTimeout(300);
   assert(await p.evaluate(() => __vy.ui.pins.has(v1)), 'dokununca düğme çıkmadı');
 });
+// ── İpucu: tıklayınca ne inecek ──
+const tipIs = (p, want) =>
+  p
+    .waitForFunction((w) => __vy.ui.pins.get(v1)?.go.title === w, want, { timeout: 8000 })
+    .catch(async () => {
+      throw new Error(`ipucu: ${await p.evaluate(() => __vy.ui.pins.get(v1)?.go.title)} ≠ ${want}`);
+    });
+const pointGo = async (p) => {
+  await p.setViewportSize({ width: 900, height: 700 });
+  await p.waitForFunction(() => v1.readyState >= 2);
+  const b = await hoverPin(p, 'v1');
+  await p.mouse.move(b.x + 20, b.y + 18);
+  return b;
+};
+/** Gerçek boyut, ipucundaki kestirime yakın mı? */
+const nearTip = (tip, f) => {
+  const [, n, u] = /([\d.]+) (KB|MB)/.exec(tip),
+    ratio = fs.statSync(f).size / (n * { KB: 2 ** 10, MB: 2 ** 20 }[u]);
+  assert(ratio > 0.6 && ratio < 1.3, `boyut tutmuyor: ${ratio.toFixed(2)}`);
+  return `${tip} (gerçek/kestirim ${ratio.toFixed(2)})`;
+};
+for (const [id, page, subLang, want, name] of [
+  ['hls', 'alt-hls.html', '', /^360p · ~1\.9 MB$/, 'Film [360p].mp4'],
+  ['hls-altyazi', 'alt-hls.html', 'tr', /^360p · ~1\.9 MB · Türkçe altyazı$/, 'Film [360p].mp4'],
+  ['hls-tumu', 'alt-hls.html', 'all', /^360p · ~1\.9 MB · 2 altyazı$/, 'Film [360p].mp4'],
+  ['hls-dil-yok', 'alt-hls.html', 'fr', /^360p · ~1\.9 MB$/, 'Film [360p].mp4'],
+  ['dash', 'alt-dash.html', 'de', /^360p · ~[\d.]+ [KM]B · Almanca altyazı$/, 'Film [360p].mp4'],
+  ['dosya-adsiz', 'alt-adsiz.html', 'tr', /^360p · [\d.]+ [KM]B · Türkçe altyazı$/, 'Film.mp4'],
+]) {
+  test(`ipucu-${id}`, async (key) => {
+    const p = await open(page, 'tr-TR', { settings: { subLang } });
+    const b = await pointGo(p);
+    await p
+      .waitForFunction(([s, f]) => new RegExp(s, f).test(__vy.ui.pins.get(v1)?.go.title), [want.source, want.flags], { timeout: 8000 })
+      .catch(() => {});
+    const [tip, aria] = await p.evaluate(() => [__vy.ui.pins.get(v1).go.title, __vy.ui.pins.get(v1).go.ariaLabel]);
+    assert(want.test(tip) && aria === `Videoyu indir: ${tip}`, `${tip} | ${aria}`);
+    // Tıklayınca gerçekten o inmeli.
+    const separate = page === 'alt-adsiz.html';
+    const got = await grabMany(p, key, separate ? 2 : 1, (q) => q.mouse.click(b.x + 20, b.y + 18));
+    assert(got[name], Object.keys(got).join());
+    const r = verify(got[name]);
+    assert(!r.bad.length, r.bad.join('; '));
+    const langs = separate
+      ? Object.keys(got)
+          .filter((n) => n.endsWith('.srt'))
+          .map((n) => n.split('.').at(-2))
+      : innerSubs(got[name]).map((x) => x.split(':')[1]);
+    assert(langs.sort().join() === ({ tr: separate ? 'tr' : 'tur', all: 'eng,tur', de: 'deu' }[subLang] || ''), `altyazılar: ${langs}`);
+    assert(!p.errs.length, p.errs.join());
+    await p.context().close();
+    // Bu HLS listesi 800 kbps bildirir, deneme videosu ise çok daha küçüktür; orada bildirilen hız sınanır.
+    return page === 'alt-hls.html' ? tip : nearTip(tip, got[name]);
+  });
+}
+test('ipucu-boyut-bilinmiyor', async () => {
+  // Tek kaliteli HLS bit hızını bildirmez; çözünürlük oynayan görüntüden okunur.
+  const p = await open('kalite-tek.html');
+  await pointGo(p);
+  await tipIs(p, '360p');
+  const q = await open('kalite-tek.html', 'en-US', { settings: { subLang: 'tr' } });
+  await pointGo(q);
+  await tipIs(q, '360p');
+});
+test('ipucu-secimle-degisir', async () => {
+  const p = await open('alt-hls.html');
+  await openMenu(p);
+  await choose(p, 'Altyazı', 'İngilizce');
+  const tip = () => p.evaluate(() => __vy.ui.pins.get(v1).go.title);
+  assert(/ · İngilizce altyazı$/.test(await tip()), await tip());
+  await choose(p, 'Altyazı', 'Yok');
+  assert(/^360p · ~[\d.]+ [KM]B$/.test(await tip()), await tip());
+});
+test('ipucu-oynatici-akisi', async () => {
+  // Yayın listesi okunamazsa tıklama oynatıcı akışını indirir; ipucu da onu anlatır.
+  const p = await open('kalite-tek.html');
+  await p.waitForFunction(() => __vy.mseList.some((c) => c.seconds() >= 1));
+  await p.evaluate(() => {
+    for (const i of __vy.items.values()) Object.assign(i, { state: 'loading', opts: undefined });
+  });
+  await pointGo(p);
+  await tipIs(p, 'Videoyu indir');
+  await p.evaluate(() => {
+    for (const i of __vy.items.values()) i.state = 'err';
+  });
+  await p.waitForFunction(() => /^360p · ~[\d.]+ [KM]B$/.test(__vy.ui.pins.get(v1).go.title), null, { timeout: 5000 });
+});
 // ── Altyazı ──
 const hlsPage = (url) =>
   `<!doctype html><meta charset=utf-8><title>Film</title><script src="/mod/hls.js/dist/hls.min.js"></script>${hlsVid('v1', url)}`;
 PAGES['alt-hls.html'] = hlsPage('/alt/master.m3u8');
+PAGES['kalite-tek.html'] = hlsPage('/ts/v.m3u8');
 PAGES['alt-dash.html'] =
   '<!doctype html><meta charset=utf-8><title>Film</title><video id=v1 controls muted width=640 height=360></video><script src="/mod/dashjs/dist/modern/umd/dash.all.min.js"></script><script>dashjs.MediaPlayer().create().initialize(v1,"/alt/m.mpd",true)</script>';
 PAGES['alt-dosya.html'] =

@@ -2,9 +2,9 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## Unreleased
 
-## [1.9.2] - 2026-12-28
+## 1.9.2 - 2026-12-28
 
 ### Changed
 - **Put inside the video** is now on by default. If you turned it off before, turn it off once more.
@@ -15,12 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - When a site’s video addresses expire during an HLS or DASH download, they are read again and the download continues.
 - A connection that stays open without sending data is cut after 30 seconds and tried again.
 
-## [1.9.1] - 2026-12-28
+## 1.9.1 - 2026-12-28
 
 ### Changed
 - The script is now called **Video Downloader** in every language; its Turkish name was “Video Yakalayıcı”. Tampermonkey may treat it as a new script: if both appear in the list, delete the old one. Settings may not carry over.
 
-## [1.9.0] - 2026-12-28
+## 1.9.0 - 2026-12-28
 
 ### Added
 - **Put inside the video** saves the chosen subtitles inside the MP4 instead of as separate files. It works for videos the script builds itself (HLS, DASH and captured player streams).
@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - When a server limits requests, the download waits as long as the server asks and sends fewer requests at once.
 - Playlists and direct files are also retried when a download starts.
 
-## [1.8.0] - 2026-12-28
+## 1.8.0 - 2026-12-28
 
 ### Added
 - Subtitles can be downloaded together with the video. Choose a language, or **All**, in the menu; the download icon uses the same choice.
@@ -43,12 +43,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With **Ask where to save** on, a video with subtitles asks for one folder. Files already in it are not overwritten.
 - Audio languages are shown by name in your language.
 
-## [1.7.1] - 2026-12-28
+## 1.7.1 - 2026-12-28
 
 ### Fixed
 - Subtitles without a name are no longer all listed as “Subtitle”. Their language is recognized from the text, and files that still look alike show their file name.
 
-## [1.7.0] - 2026-12-28
+## 1.7.0 - 2026-12-28
 
 ### Added
 - **Subtitles** in the video menu saves a subtitle as an SRT file named after the video. It covers HLS and DASH streams, `<track>` elements, and subtitle files that the player loads or lists in its settings. When a page has several videos, files that can’t be matched to one are under **More**.
@@ -56,7 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - The menu now closes when you click the browser’s own playback bar, a player that keeps clicks to itself, or outside an embedded player.
 
-## [1.6.1] - 2026-12-27
+## 1.6.1 - 2026-12-27
 
 ### Changed
 - In the settings, **Disable on this site** and **Capture player stream** show their notes in the menu instead of only in a tooltip.
@@ -73,7 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pressing Escape in the download list returns the keyboard focus to the tag.
 - The video button disappears right away when the pointer leaves an embedded player or moves off a video quickly, instead of after three seconds.
 
-## [1.6.0] - 2026-12-27
+## 1.6.0 - 2026-12-27
 
 ### Added
 - The menu shows the resolution when a video has a single file or quality, and when it is recorded or captured from the player.
@@ -108,7 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Hosts written with a trailing dot, such as `localhost.`, follow the same rules as those without it.
 - Page addresses can’t add commands to the copied yt-dlp command on Windows.
 
-## [1.5.0] - 2026-12-24
+## 1.5.0 - 2026-12-24
 
 ### Added
 - Update notice with an **Update** button when a new version is published. It can be turned off in the settings.
@@ -136,17 +136,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On HTTPS pages, addresses found in iframes are encrypted before being passed to the top page, and forged messages are rejected.
 - Public sites cannot make the script request addresses on your private network.
 
-## [1.4.3] - 2026-12-24
+## 1.4.3 - 2026-12-24
 
 ### Fixed
 - The download button and its menu keep their normal size inside scaled-down frames, such as design previews, where they were too small to click.
 
-## [1.4.2] - 2026-12-24
+## 1.4.2 - 2026-12-24
 
 ### Fixed
 - The download button no longer appears on top of sticky page headers and dialogs that cover the video. It moves below a header and hides when no room is left.
 
-## [1.4.1] - 2026-12-24
+## 1.4.1 - 2026-12-24
 
 ### Changed
 - The download button now sits at the top center of the video, clear of the player's own corner buttons, and stays translucent until you point at it.
@@ -154,17 +154,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - The download button can now be clicked on hover previews, such as those on the YouTube home page. Moving onto the button no longer closes the preview.
 
-## [1.4.0] - 2026-12-24
+## 1.4.0 - 2026-12-24
 
 ### Added
 - English interface. The script uses Turkish when the browser language is Turkish, and English otherwise.
 
-## [1.3.0] - 2026-12-24
+## 1.3.0 - 2026-12-24
 
 ### Added
 - Compact video panel, opened from the Tampermonkey menu, with live thumbnails. Hovering over a row highlights that video on the page.
 
-## [1.2.0] - 2026-12-24
+## 1.2.0 - 2026-12-24
 
 ### Added
 - Automatic updates from GitHub.
@@ -176,7 +176,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Removed
 - The large corner panel.
 
-## [1.1.0] - 2026-12-24
+## 1.1.0 - 2026-12-24
 
 ### Changed
 - The button on a video now downloads that video directly and shows progress in place.
@@ -184,25 +184,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - The button drifting away from the video while scrolling.
 
-## [1.0.0] - 2026-12-23
+## 1.0.0 - 2026-12-23
 
 ### Added
 - Capture of direct files, HLS, DASH and Media Source Extensions streams, plus real-time recording.
 - In-browser merging of MPEG-TS, fMP4 and WebM into MP4.
 - Pause, resume, retry and direct-to-disk saving.
-
-[Unreleased]: https://github.com/ataberkcemunal/video-downloader/compare/v1.9.2...HEAD
-[1.9.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.2
-[1.9.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.1
-[1.9.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.9.0
-[1.8.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.8.0
-[1.7.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.1
-[1.7.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.7.0
-[1.6.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.1
-[1.6.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.6.0
-[1.5.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.5.0
-[1.4.3]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.3
-[1.4.2]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.2
-[1.4.1]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.1
-[1.4.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.4.0
-[1.3.0]: https://github.com/ataberkcemunal/video-downloader/releases/tag/v1.3.0

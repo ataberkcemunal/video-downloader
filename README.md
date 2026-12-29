@@ -19,7 +19,7 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 ## Usage
 
-- **Download:** hover over a video and click the download icon. The ring shows progress.
+- **Download:** hover over a video and click the download icon. Point at the icon to see what you will get, such as “1080p · ~450 MB · Turkish subtitles”. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
 - **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles go inside the video when possible, otherwise next to it as `.srt` files with the same name; **Subtitles only** saves them without the video.
 - **Put inside the video:** on by default; appears when a subtitle is chosen on an HLS or DASH video. You get one MP4 with subtitles you can turn on or off in players such as VLC or mpv. Some TVs and browsers don’t show them; turn it off for those.

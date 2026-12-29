@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-30
+
+### Added
+- Pointing at the download icon shows what a click will save: the quality, the size and the chosen subtitles, for example “1080p · ~450 MB · Turkish subtitles”. When the size isn’t known, it is left out.
+
+### Changed
+- Estimated sizes of DASH videos now include the audio.
+
 ## 1.9.3 - 2026-12-30
 
 ### Fixed

@@ -97,6 +97,7 @@ export const panel = {
       });
       const go = h('button', {
         className: 'go',
+        onpointerenter: () => this.learn(v),
         onclick: () => {
           const t = this.taskOf(v);
           if (t && !t.live && t.active) this.expand(v);

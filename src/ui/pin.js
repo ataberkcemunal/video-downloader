@@ -4,9 +4,12 @@ import { media } from '../core/media-elements.js';
 import { tasks } from '../core/tasks.js';
 import { sleep } from '../core/util.js';
 import { askLeave } from '../frames.js';
-import { isLiveVideo, items, resolveItem } from '../items.js';
+import { isLiveVideo, itemOf, items, resolveItem } from '../items.js';
 import { scanDom, scanScripts } from '../scan.js';
+import { settings } from '../settings.js';
+import { identify, subsFor } from '../subtitles.js';
 import { coverBottom, frameZoom, h, icon, placeAt, ring, setRing, visibleRect } from './dom.js';
+import { downloadTip } from './tip.js';
 
 /**
  * Videonun üstündeki düğme ve konumu. `ui` nesnesine katılır; `this` odur.
@@ -106,6 +109,7 @@ export const pin = {
   makePin(v) {
     const go = h('button', {
       className: 'go',
+      onpointerenter: () => this.learn(v),
       onclick: (e) => {
         e.stopPropagation();
         this.pinClick(v);
@@ -142,6 +146,15 @@ export const pin = {
       .filter((i) => !i.maybe && i.state === 'new')
       .slice(0, 20)
       .forEach(resolveItem);
+  },
+  /** Fare düğmeye gelince, ipucunun doğru olması için tıklamanın bakacağı her şeyi önceden okur. */
+  learn(v) {
+    scanDom();
+    this.resolveNew();
+    if (!settings.subLang) return;
+    scanScripts();
+    const it = itemOf(v);
+    identify(subsFor(it, v, this.pageVideos().length < 2).sure, it?.referer);
   },
   toggleMenu(v) {
     this.menuFor = this.menuFor === v ? null : v;
@@ -271,8 +284,20 @@ export const pin = {
       b.className = `${base} ${cls}`;
       b.go.title = tip;
       b.go.setAttribute('aria-label', tip);
+      b._tip = tip;
+      b._tipAt = 0;
       b.go.replaceChildren(icon(ic), ...(cls.startsWith('busy') ? [ring()] : []));
       if (st === 'wait' || st === 'live' || st === 'hold') setRing(b.go, 0.25);
+    }
+    // Düğme her karede çizilir; ipucu saniyede dört kez tazelenir.
+    if (st === 'idle' && Date.now() - b._tipAt > 250) {
+      b._tipAt = Date.now();
+      const what = downloadTip(v),
+        tip = what || b._tip;
+      if (b.go.title !== tip) {
+        b.go.title = tip;
+        b.go.setAttribute('aria-label', what ? `${b._tip}: ${what}` : tip);
+      }
     }
     if (st === 'run') setRing(b.go, t.total ? t.done / t.total : 0);
   },

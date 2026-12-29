@@ -56,18 +56,16 @@ export function addItem(x) {
 }
 const codecName = (c) =>
   /avc[13]/.test(c) ? 'H.264' : /hvc1|hev1|dvh/.test(c) ? 'H.265' : /vp0?9/.test(c) ? 'VP9' : /av01/.test(c) ? 'AV1' : '';
-const optLabel = (o, dur) =>
-  [
-    o.h
+/** Kalite seçeneğinin görünen adı ve kestirilen boyutu. `extra`: videonun bit hızına katılmamış sesinki */
+const option = (o, dur = 0, extra = 0) => {
+  const quality = o.h
       ? `${o.h}p${o.fps > 31 ? Math.round(o.fps) : ''}`
       : o.bw
         ? `${Math.round(o.bw / 1000)} kbps`
         : L('Özgün kalite', 'Original quality'),
-    codecName(o.codecs || ''),
-    dur && (o.avg || o.bw) ? `~${fmtSize(((o.avg || o.bw) * dur) / 8)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+    size = dur && (o.avg || o.bw) ? `~${fmtSize((((o.avg || o.bw) + extra) * dur) / 8)}` : '';
+  return { ...o, quality, size, label: [quality, codecName(o.codecs || ''), size].filter(Boolean).join(' · ') };
+};
 
 /** Manifesti okuyup kalite seçeneklerini, dosyalarda boyutu öğrenir. */
 export function resolveItem(it) {
@@ -99,22 +97,22 @@ export function resolveItem(it) {
             it.subs = pl.subs;
             const m = parseM3U8(await getText(pl.variants[0].url, { referer: it.referer }), pl.variants[0].url);
             Object.assign(it, { duration: m.duration, live: m.live, drm: pl.drm || m.drm });
-            it.opts = pl.variants.map((v) => ({ ...v, label: optLabel(v, m.live ? 0 : m.duration) }));
+            it.opts = pl.variants.map((v) => option(v, m.live ? 0 : m.duration));
           } else
             Object.assign(it, {
               duration: pl.duration,
               live: pl.live,
-              opts: [{ url: it.url, label: L('Özgün kalite', 'Original quality') }],
+              opts: [option({ url: it.url })],
             });
         } else {
           const mpd = parseMPD(text, it.url);
           Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
-          it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
+          it.opts = mpd.videos.map((v) => option(v, mpd.duration, mpd.audios[0]?.bw));
         }
         const auds = it.mpd ? it.mpd.audios.map((a) => ({ ...a, rate: `${Math.round(a.bw / 1000)} kbps` })) : null;
         if (auds) it.audios = auds;
         if (it.mpd || it.master?.audios.length || it.type === 'hls')
-          it.opts.push({ audioOnly: true, label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
+          it.opts.push({ audioOnly: true, quality: L('Yalnızca ses', 'Audio only'), label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
       }
       it.state = 'ok';
     } catch (e) {

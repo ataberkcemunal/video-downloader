@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## 1.9.3 - 2026-12-30
+
+### Fixed
+- The last row of the menu, **More**, is no longer cut off when a video has audio, subtitles and several qualities.
+
 ## [1.9.2] - 2026-12-28
 
 ### Changed

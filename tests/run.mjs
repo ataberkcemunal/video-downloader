@@ -31,6 +31,7 @@ const expiry = { token: 1, served: 0, denied: 0 };
 const liveStart = {}; // her canlı test kendi saatiyle başlar
 const hits = [];
 const yeni = [];
+const lives = {}; // /canli yayınları: gövde boyu ve kesilmeyi bekleyen bağlantılar
 let recorded = null; // Chrome'un ürettiği video/webm;codecs=h264
 function serve(req, res, cdn) {
   const u = new URL(req.url, 'http://x');
@@ -70,15 +71,19 @@ function serve(req, res, cdn) {
   if (u.pathname === '/canli') {
     const body = u.searchParams.has('rec') ? recorded : fs.readFileSync(path.join(media, 'canli', u.searchParams.get('f')));
     res.writeHead(200, { 'content-type': u.searchParams.get('t') || 'video/webm;codecs=h264,opus' });
+    const live = (lives[req.url] ||= { size: body.length, open: new Set() });
+    live.open.add(res);
     const step = Math.ceil(body.length / 20);
     let i = 0;
     const timer = setInterval(() => {
       if (i < body.length) res.write(body.subarray(i, (i += step)));
       else if (u.searchParams.has('son')) res.end();
-      else if (u.searchParams.has('kop')) res.destroy();
     }, 60);
     req.on('close', () => clearInterval(timer));
-    res.on('close', () => clearInterval(timer));
+    res.on('close', () => {
+      clearInterval(timer);
+      live.open.delete(res);
+    });
     return undefined;
   }
   if (u.pathname === '/yeni.user.js') {
@@ -483,10 +488,18 @@ const addLive = (p, url) =>
     x.style.cssText = 'width:640px;height:360px';
     document.body.append(x);
   }, url);
-const grabLive = (p, id, wait = 2200) =>
+// Sabit süre beklenmez: makine yavaşsa yayının sonu henüz gelmemiş olur.
+const grabLive = (p, id) =>
   grab(p, id, async (q) => {
     const r = dl('direct')(q);
-    await q.waitForTimeout(wait);
+    const url = new URL(await q.evaluate(() => v.src));
+    const live = lives[url.pathname + url.search];
+    await q.waitForFunction((n) => __vy.tasks[0]?.bytes >= n, live.size, { timeout: 30000 });
+    await q.waitForTimeout(500);
+    if (url.searchParams.has('kop')) {
+      for (const x of live.open) x.destroy();
+      await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 10000 });
+    }
     await q.evaluate(() => __vy.tasks[0].active && __vy.tasks[0].finishEarly());
     return r;
   });
@@ -515,7 +528,7 @@ test('canli-baska-site-gm', async (id) => {
   const p = await open('bos.html');
   await addLive(p, liveUrl('f=h264-opus.mkv&son', 'localhost:8802'));
   await waitItem(p, 'direct');
-  const { f } = await grabLive(p, id, 4000);
+  const { f } = await grabLive(p, id);
   const r = verify(f);
   assert(!r.bad.length, r.bad.join('; '));
   assert(await p.evaluate(() => window.__streams?.length), 'akış isteği yapılmadı');
@@ -916,6 +929,13 @@ for (const [id, page, manual] of [
     await p.evaluate(() => Object.defineProperty(v, 'duration', { get: () => Infinity }));
     await p.waitForFunction(() => v.readyState >= 2 && __vy.mseList.some((c) => c.bytes));
     const b = await hoverPin(p, 'v');
+    const memory = () =>
+      p.evaluate(() => {
+        const c = __vy.mseList.find((x) => x.buffers.length);
+        return { left: c.bytes, saved: __vy.tasks[0].bytes, warn: __vy.tasks[0].warn };
+      });
+    const freed = (m) => m.left < m.saved / 4 && !m.warn;
+    let left = null;
     const { f } = await grab(p, name, async (q) => {
       await q.mouse.click(b.x + 20, b.y + 18);
       await q.waitForFunction(() => __vy.tasks[0]?.live);
@@ -925,15 +945,14 @@ for (const [id, page, manual] of [
       });
       if (manual) {
         await q.waitForFunction(() => v.currentTime > 7);
+        // Kayıt bitince oynatıcı veri almayı sürdürür; bellek bu yüzden kayıt sürerken ölçülür.
+        for (const end = Date.now() + 5000; !freed((left = await memory())) && Date.now() < end;) await q.waitForTimeout(50);
         await q.mouse.click(b.x + 20, b.y + 18); // ikinci tık bitirir
       }
       await q.waitForFunction(() => !__vy.tasks[0].active, null, { timeout: 30000 });
     });
-    const left = await p.evaluate(() => {
-      const c = __vy.mseList.find((x) => x.buffers.length);
-      return { left: c.bytes, saved: __vy.tasks[0].bytes, warn: __vy.tasks[0].warn };
-    });
-    assert(left.left < left.saved / 4 && !left.warn, JSON.stringify(left));
+    left ||= await memory();
+    assert(freed(left), JSON.stringify(left));
     if (manual) {
       const d = +sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f]).stdout;
       assert(d > 7 && d <= 20.1, `süre ${d}`);
@@ -1015,19 +1034,10 @@ for (const [id, page, start, act] of [
       'csv=p=0',
       f,
     ]).stdout.split(/\s/)[0];
-    const err = sh('ffmpeg', [
-      '-v',
-      'error',
-      '-i',
-      f,
-      '-fps_mode',
-      'passthrough',
-      '-enc_time_base',
-      '1:90000',
-      '-f',
-      'null',
-      '-',
-    ]).stderr.trim();
+    const err = sh('ffmpeg', ['-v', 'error', '-i', f, '-fps_mode', 'passthrough', '-enc_time_base', '1:90000', '-f', 'null', '-'])
+      // Chrome WebM parçasını blok ortasında bölebilir; aniden kapanan kayıtta yalnızca o son blok yarım kalır.
+      .stderr.replace(/^\[matroska,webm @ \w+\] File ended prematurely at pos\. .*$/m, '')
+      .trim();
     assert(!err && n > 40, `${n} kare ${err}`);
     if (act === 'stay') {
       await p.waitForTimeout(900);

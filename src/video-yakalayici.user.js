@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Video Downloader
 // @namespace    video-yakalayici
-// @version      1.9.3
+// @version      1.10.0
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -3293,18 +3293,16 @@
   }
   const codecName = (c) =>
     /avc[13]/.test(c) ? 'H.264' : /hvc1|hev1|dvh/.test(c) ? 'H.265' : /vp0?9/.test(c) ? 'VP9' : /av01/.test(c) ? 'AV1' : '';
-  const optLabel = (o, dur) =>
-    [
-      o.h
+  /** Kalite seçeneğinin görünen adı ve kestirilen boyutu. `extra`: videonun bit hızına katılmamış sesinki */
+  const option = (o, dur = 0, extra = 0) => {
+    const quality = o.h
         ? `${o.h}p${o.fps > 31 ? Math.round(o.fps) : ''}`
         : o.bw
           ? `${Math.round(o.bw / 1000)} kbps`
           : L('Özgün kalite', 'Original quality'),
-      codecName(o.codecs || ''),
-      dur && (o.avg || o.bw) ? `~${fmtSize(((o.avg || o.bw) * dur) / 8)}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+      size = dur && (o.avg || o.bw) ? `~${fmtSize((((o.avg || o.bw) + extra) * dur) / 8)}` : '';
+    return { ...o, quality, size, label: [quality, codecName(o.codecs || ''), size].filter(Boolean).join(' · ') };
+  };
 
   /** Manifesti okuyup kalite seçeneklerini, dosyalarda boyutu öğrenir. */
   function resolveItem(it) {
@@ -3336,22 +3334,22 @@
               it.subs = pl.subs;
               const m = parseM3U8(await getText(pl.variants[0].url, { referer: it.referer }), pl.variants[0].url);
               Object.assign(it, { duration: m.duration, live: m.live, drm: pl.drm || m.drm });
-              it.opts = pl.variants.map((v) => ({ ...v, label: optLabel(v, m.live ? 0 : m.duration) }));
+              it.opts = pl.variants.map((v) => option(v, m.live ? 0 : m.duration));
             } else
               Object.assign(it, {
                 duration: pl.duration,
                 live: pl.live,
-                opts: [{ url: it.url, label: L('Özgün kalite', 'Original quality') }],
+                opts: [option({ url: it.url })],
               });
           } else {
             const mpd = parseMPD(text, it.url);
             Object.assign(it, { mpd, subs: mpd.subs, drm: mpd.drm, live: mpd.live, duration: mpd.duration });
-            it.opts = mpd.videos.map((v) => ({ ...v, label: optLabel(v, mpd.duration) }));
+            it.opts = mpd.videos.map((v) => option(v, mpd.duration, mpd.audios[0]?.bw));
           }
           const auds = it.mpd ? it.mpd.audios.map((a) => ({ ...a, rate: `${Math.round(a.bw / 1000)} kbps` })) : null;
           if (auds) it.audios = auds;
           if (it.mpd || it.master?.audios.length || it.type === 'hls')
-            it.opts.push({ audioOnly: true, label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
+            it.opts.push({ audioOnly: true, quality: L('Yalnızca ses', 'Audio only'), label: L('Yalnızca ses (M4A)', 'Audio only (M4A)') });
         }
         it.state = 'ok';
       } catch (e) {
@@ -5090,11 +5088,49 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     return view.toast(L('Video henüz yüklenmedi. Oynatıp yeniden dene.', 'The video hasn’t loaded yet. Play it and try again.'));
   }
 
+  /** Videonun tamamının, yakalanan kısımdan kestirilen boyutu */
+  const wholeSize = (cap, v) => (cap.seconds() >= 1 ? `~${fmtSize((cap.bytes / cap.seconds()) * v.duration)}` : '');
+
+  const subText = (list) => {
+    if (list.length < 2) {
+      const name = list[0] ? subLabel(list[0]) : '';
+      return !name || /altyaz|subtitle|caption/i.test(name) ? name : L(`${name} altyazı`, `${name} subtitles`);
+    }
+    return L(`${list.length} altyazı`, `${list.length} subtitles`);
+  };
+  const fileText = (it, v) => {
+    if (!it.opts) return [resOf(v), fmtSize(it.size)];
+    const o = it.opts[it.opt],
+      single = it.opts.filter((x) => !x.audioOnly).length === 1;
+    // Manifest çözünürlük vermiyorsa ve tek kalite varsa oynayan görüntü odur.
+    return [(single && !o.h && !o.audioOnly && resOf(v)) || o.quality, o.size];
+  };
+  /**
+   * Düğmeye basınca inecek dosya: "1080p · ~450 MB · Türkçe altyazı". Kaynağı `quickDownload` ile aynı sırada seçer.
+   * Ne ineceği henüz bilinmiyorsa boş döner.
+   */
+  function downloadTip(v) {
+    if (isDrm(v)) return '';
+    const it = itemOf(v);
+    let parts;
+    if (it) parts = fileText(it, v);
+    else {
+      // Okunmamış bir yayın listesi bu videonun çıkabilir; tıklama da önce onu bekler.
+      if ([...items.values()].some((i) => !i.maybe && (i.state === 'new' || i.state === 'loading'))) return '';
+      const cap = mseList.find((c) => c.bytes && c.video() === v);
+      if (cap) parts = [resOf(v), wholeSize(cap, v)];
+      else return recordItems.has(v) ? [resOf(v), L('gerçek zamanlı kayıt', 'recorded in real time')].filter(Boolean).join(' · ') : '';
+    }
+    if (!parts.some(Boolean)) return '';
+    const subs = pickSubs(subsFor(it, v, pageVideos().length < 2).sure, v);
+    return [...parts, subText(subs)].filter(Boolean).join(' · ');
+  }
+
   const join = (...x) => x.filter(Boolean).join(' · ');
   /** Şu ana kadar yakalanan süre ve boyut; canlıda toplam bilinemez. */
   const captured = (cap) => () => join(cap.seconds() >= 1 && fmtTime(cap.seconds()), fmtSize(cap.bytes));
   /** Videonun tamamı: süre ve yakalanan kısımdan kestirilen boyut */
-  const whole = (cap, v) => () => join(fmtTime(v.duration), cap.seconds() >= 1 && `~${fmtSize((cap.bytes / cap.seconds()) * v.duration)}`);
+  const whole = (cap, v) => () => join(fmtTime(v.duration), wholeSize(cap, v));
 
   /**
    * Videonun menüsü. `ui` nesnesine katılır; `this` odur.
@@ -5451,6 +5487,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         });
         const go = h('button', {
           className: 'go',
+          onpointerenter: () => this.learn(v),
           onclick: () => {
             const t = this.taskOf(v);
             if (t && !t.live && t.active) this.expand(v);
@@ -5653,6 +5690,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     makePin(v) {
       const go = h('button', {
         className: 'go',
+        onpointerenter: () => this.learn(v),
         onclick: (e) => {
           e.stopPropagation();
           this.pinClick(v);
@@ -5689,6 +5727,15 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         .filter((i) => !i.maybe && i.state === 'new')
         .slice(0, 20)
         .forEach(resolveItem);
+    },
+    /** Fare düğmeye gelince, ipucunun doğru olması için tıklamanın bakacağı her şeyi önceden okur. */
+    learn(v) {
+      scanDom();
+      this.resolveNew();
+      if (!settings.subLang) return;
+      scanScripts();
+      const it = itemOf(v);
+      identify(subsFor(it, v, this.pageVideos().length < 2).sure, it?.referer);
     },
     toggleMenu(v) {
       this.menuFor = this.menuFor === v ? null : v;
@@ -5818,8 +5865,20 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         b.className = `${base} ${cls}`;
         b.go.title = tip;
         b.go.setAttribute('aria-label', tip);
+        b._tip = tip;
+        b._tipAt = 0;
         b.go.replaceChildren(icon(ic), ...(cls.startsWith('busy') ? [ring()] : []));
         if (st === 'wait' || st === 'live' || st === 'hold') setRing(b.go, 0.25);
+      }
+      // Düğme her karede çizilir; ipucu saniyede dört kez tazelenir.
+      if (st === 'idle' && Date.now() - b._tipAt > 250) {
+        b._tipAt = Date.now();
+        const what = downloadTip(v),
+          tip = what || b._tip;
+        if (b.go.title !== tip) {
+          b.go.title = tip;
+          b.go.setAttribute('aria-label', what ? `${b._tip}: ${what}` : tip);
+        }
       }
       if (st === 'run') setRing(b.go, t.total ? t.done / t.total : 0);
     },

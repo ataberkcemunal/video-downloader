@@ -8,12 +8,13 @@ import { recordItems } from '../scan.js';
 import { settings } from '../settings.js';
 import { chooseSub, identify, pickSubs, subChoice, subLabel, subsFor } from '../subtitles.js';
 import { fileOf, h, resOf } from './dom.js';
+import { wholeSize } from './tip.js';
 
 const join = (...x) => x.filter(Boolean).join(' · ');
 /** Şu ana kadar yakalanan süre ve boyut; canlıda toplam bilinemez. */
 const captured = (cap) => () => join(cap.seconds() >= 1 && fmtTime(cap.seconds()), fmtSize(cap.bytes));
 /** Videonun tamamı: süre ve yakalanan kısımdan kestirilen boyut */
-const whole = (cap, v) => () => join(fmtTime(v.duration), cap.seconds() >= 1 && `~${fmtSize((cap.bytes / cap.seconds()) * v.duration)}`);
+const whole = (cap, v) => () => join(fmtTime(v.duration), wholeSize(cap, v));
 
 /**
  * Videonun menüsü. `ui` nesnesine katılır; `this` odur.

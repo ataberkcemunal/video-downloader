@@ -5,7 +5,7 @@
 
 A Tampermonkey userscript that finds the videos on a page and downloads them with one click. It fetches segments in parallel and merges separate audio and video into a single MP4, entirely in the browser. No external libraries, no ffmpeg, no server.
 
-![Download menu on a video, with audio, subtitle and quality choices](docs/menu.jpg)
+![Hovering over a video, clicking the download icon and watching the ring fill until the file is saved](docs/demo.gif)
 
 ## Install
 
@@ -21,12 +21,19 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 - **Download:** hover over a video and click the download icon. Point at the icon to see what you will get, such as “1080p · ~450 MB · Turkish subtitles”. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
+- **Record a live stream:** live videos show a record icon instead. Click it to start and click again to finish, or choose **Finish and save** from the menu. The corner shows the time and size so far. If the stream stops, the recording is finished and saved by itself.
 - **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles go inside the video when possible, otherwise next to it as `.srt` files with the same name; **Subtitles only** saves them without the video.
 - **Put inside the video:** on by default; appears when a subtitle is chosen on an HLS or DASH video. You get one MP4 with subtitles you can turn on or off in players such as VLC or mpv. Some TVs and browsers don’t show them; turn it off for those.
 - **Connection problems:** short outages and busy servers are retried automatically for up to 10 minutes, and a rate-limited download slows itself down. After that the download pauses, and **Resume** continues where it stopped. If a site’s video addresses expire during a long HLS or DASH download, they are read again from the site.
 - **Large files:** turn on **Ask where to save** to write straight to disk. Recommended above 1–2 GB. When subtitles are saved as separate files, it asks for a folder instead of a file.
 - **More options:** **More** copies the link or a yt-dlp command, saves the player's own stream, and opens settings.
 - **See every video:** choose **Open video panel** from the Tampermonkey menu. Each row has a live thumbnail. Hover over a row to highlight that video on the page.
+
+| Downloading | Recording a live stream |
+|---|---|
+| ![Menu of a running download with progress, speed, time left, Pause and Cancel](docs/downloading.jpg) | ![Menu of a live recording with Finish and save, and the elapsed time in the corner](docs/recording.jpg) |
+
+![Download menu on a video, with audio, subtitle and quality choices](docs/menu.jpg)
 
 ![Video panel with live thumbnails](docs/panel.jpg)
 
@@ -104,4 +111,4 @@ Updates reach users only when the version increases, so bump `version` in `packa
 
 ## Credits
 
-Screenshots show [Big Buck Bunny](https://peach.blender.org/), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The images show [Big Buck Bunny](https://peach.blender.org/), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

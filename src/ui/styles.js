@@ -68,6 +68,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
 .act{display:flex;gap:2px;padding-bottom:2px}.act button{flex:1;padding:5px 6px;border-radius:7px}.act button:hover{background:var(--hov)}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
+input[type=text]{width:100%;border:1px solid var(--edge);border-radius:7px;background:#0004;padding:4px 7px;text-overflow:ellipsis}.fr{padding:3px 3px 5px}
 input[type=number]{width:62px;border:1px solid var(--edge);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#23272e;padding:4px 6px}
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}

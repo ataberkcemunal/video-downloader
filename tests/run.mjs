@@ -842,12 +842,12 @@ const menuRows = (p) =>
       }),
     };
   });
-const clickRow = async (p, re) => {
+const clickRow = async (p, re, page = p) => {
   const m = await menuRows(p),
     row = m.rows.find((x) => re.test(x.t));
   assert(row, `${re} yok: ${m.rows.map((x) => x.t)}`);
-  await p.mouse.click(row.x, row.y);
-  await p.waitForTimeout(150);
+  await page.mouse.click(row.x, row.y);
+  await page.waitForTimeout(150);
 };
 test('mini-menu-kalite', async (id) => {
   const p = await open('coklu.html');
@@ -2377,6 +2377,108 @@ for (const [id, page, x, y] of [
     await p.context().close();
   });
 }
+
+// ── Dosya adı ──
+// Kısayollarını olay sayfaya inerken yakalayan oynatıcı, farklı kökenden bir çerçevede.
+PAGES['tuscu.html'] = PAGES['alt-hls.html'].replace(
+  '<script',
+  "<script>window.tus=[];for (const n of ['keydown', 'keyup', 'keypress']) addEventListener(n, (e) => { tus.push(e.key); e.preventDefault(); }, true)</script><script",
+);
+PAGES['adli.html'] =
+  '<!doctype html><meta charset=utf-8><title>Üst</title><body style="margin:0"><iframe src="http://127.0.0.1:8801/tuscu.html" style="display:block;border:0;width:800px;height:600px"></iframe>';
+const nameBox = (f) =>
+  f.evaluate(() => {
+    const x = __vy.ui.pins.get(v1)?.menu.querySelector('.fn');
+    if (!x) return null;
+    const r = x.getBoundingClientRect();
+    return { value: x.value, x: r.x + r.width / 2, y: r.y + r.height / 2, focused: __vy.ui.root.activeElement === x };
+  });
+/** Ad kutusuna tıklayıp içindekinin yerine yazar. */
+const typeName = async (p, f, text) => {
+  const b = await nameBox(f);
+  await p.mouse.click(b.x, b.y);
+  await p.keyboard.press('ControlOrMeta+A');
+  await p.keyboard.press('Backspace');
+  await p.keyboard.type(text, { delay: 5 });
+};
+const openMenuIn = async (p, f) => {
+  await f.waitForFunction(() => v1.readyState >= 2);
+  await p.mouse.move(300, 200);
+  await p.mouse.move(310, 230);
+  await p.waitForTimeout(400);
+  const b = await f.evaluate(() => {
+    const r = __vy.ui.pins.get(v1).more.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await p.mouse.click(b.x, b.y);
+  await f.waitForFunction(() => __vy.ui.pins.get(v1)?.menu.querySelector('.fn'));
+};
+test('ad-degistir-cercevede', async (id) => {
+  const p = await open('adli.html', 'tr-TR', { settings: { subLang: 'tr', subsInside: false } });
+  await p.setViewportSize({ width: 900, height: 700 });
+  const f = p.frames()[1];
+  await openMenuIn(p, f);
+  assert((await nameBox(f)).value === 'Film', `varsayılan ad: ${JSON.stringify(await nameBox(f))}`);
+  await typeName(p, f, 'Tatil: mf k 1.mp4');
+  await shot(p, 'ad');
+  assert((await nameBox(f)).value === 'Tatil: mf k 1.mp4', `yazılan: ${(await nameBox(f)).value}`);
+  // Enter adı bitirir, ikinci Enter üstteki kaliteyi indirir.
+  await p.keyboard.press('Enter');
+  const keys = await f.evaluate(() => window.tus.join());
+  assert(!keys, `tuşlar sayfaya ulaştı: ${keys}`);
+  assert(
+    await f.evaluate(() => /^360p/.test(__vy.ui.root.activeElement?.textContent) && !__vy.tasks.length),
+    'odak indirme satırında değil',
+  );
+  const got = await grabMany(p, id, 2, () => clickRow(f, /^360p/, p));
+  assert(Object.keys(got).sort().join('|') === 'Tatil mf k 1.mp4|Tatil mf k 1.tr.srt', Object.keys(got).join('|'));
+  const r = verify(got['Tatil mf k 1.mp4']);
+  assert(!r.bad.length, r.bad.join('; '));
+  assert(!p.errs.length, p.errs.join());
+  return Object.keys(got).join(', ');
+});
+test('ad-kutusu', async (id) => {
+  const p = await open('alt-hls.html');
+  await openMenu(p);
+  // Menü açılınca kutu odağı almaz; ad yazılırken menü yeniden kurulursa yazı ve imleç korunur.
+  assert(!(await nameBox(p)).focused, 'kutu kendiliğinden odaklandı');
+  await typeName(p, p, 'Yarım');
+  await p.keyboard.press('ArrowLeft');
+  await p.evaluate(() => {
+    __vy.ui.pins.get(v1).menu._sig = '';
+    __vy.ui.render();
+  });
+  await p.waitForTimeout(400);
+  await p.keyboard.type('X');
+  let b = await nameBox(p);
+  assert(b.value === 'YarıXm' && b.focused, JSON.stringify(b));
+  // Yazılan ad menü kapanınca unutulmaz ve doğrudan düğme de onu kullanır.
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(300);
+  assert(!(await menuRows(p)), 'Escape menüyü kapatmadı');
+  const pin = await hoverPin(p, 'v1');
+  const r = await grab(p, id, async (q) => {
+    await q.mouse.click(pin.x + 18, pin.y + 18);
+    await q.waitForFunction(() => __vy.tasks[0]?.status === 'done', null, { timeout: 30000 });
+  });
+  assert(r.name === 'YarıXm.mp4', `ad: ${r.name}`);
+  // Boş ad varsayılana döner.
+  await p.waitForTimeout(4200);
+  await openMenu(p);
+  await typeName(p, p, ' ');
+  await p.keyboard.press('Enter');
+  await p.waitForTimeout(400);
+  b = await nameBox(p);
+  assert(b.value === 'Film', `boş ad: ${b.value}`);
+  // Aynı öğeye başka video yüklenince eski ad ona geçmez.
+  await typeName(p, p, 'Birinci');
+  await p.keyboard.press('Enter');
+  await p.evaluate(() => {
+    v1.src = '/direct.mp4';
+  });
+  await p.waitForFunction(() => __vy.ui.pins.get(v1)?.menu.querySelector('.fn')?.value === 'Film', null, { timeout: 8000 });
+  assert(!p.errs.length, p.errs.join());
+});
 
 // Testler birbirinden bağımsızdır; dördü aynı anda koşar.
 await Promise.all(

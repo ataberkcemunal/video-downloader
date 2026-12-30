@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.11.0 - 2026-12-30
+
+### Added
+- The file name is shown at the top of the menu and can be changed before downloading. The download icon and separate subtitle files use the same name. It also works in embedded players, where a save location can’t be chosen. A name you type is used as is, without the “[1080p]” label.
+
 ## 1.10.0 - 2026-12-30
 
 ### Added

@@ -92,6 +92,33 @@ export const ui = {
     }, 500);
   },
   /**
+   * Oynatıcılar kısayollarını (boşluk, F, M) olay sayfaya inerken de yakalayabilir. Ad yazılırken tuşlar
+   * sayfaya hiç ulaşmaz; kendi dinleyicilerimiz de çalışmayacağından Escape ve Enter burada işlenir.
+   */
+  guardTyping() {
+    let held = ''; // basılıyken odağı kutudan ayıran tuşun bırakılışı da sayfaya gitmez
+    for (const ev of ['keydown', 'keyup', 'keypress'])
+      W.addEventListener(
+        ev,
+        (e) => {
+          const box = this.ready && e.target === this.host && this.root.activeElement;
+          const late = ev === 'keyup' && e.key === held;
+          if (ev === 'keyup') held = '';
+          if (!late && box?.type !== 'text') return;
+          e.stopImmediatePropagation();
+          if (ev === 'keydown') held = e.key;
+          if (ev !== 'keydown' || e.isComposing) return;
+          if (e.key === 'Escape') this.escape();
+          // Ad bitti: odak ilk indirme satırına geçer, ikinci Enter indirir.
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            box.closest('.menu,.sub').querySelector('button.i')?.focus();
+          }
+        },
+        true,
+      );
+  },
+  /**
    * Menünün dışına tıklanınca kapatır. Tıklama her zaman görülmez: tarayıcının oynatma çubuğu onu sayfaya
    * bildirmez, çerçeve sınırının ötesindeki tıklama da buraya gelmez. O durumlarda odağın gitmesi izlenir;
    * menünün kendisi odaklanabildiğinden içindeki boşluğa tıklamak onu kapatmaz.

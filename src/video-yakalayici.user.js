@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Video Downloader
 // @namespace    video-yakalayici
-// @version      1.10.0
+// @version      1.11.0
 // @description  Finds videos on any page (MP4, WebM, HLS, DASH, MSE) and downloads them as a single file, merging audio and video in the browser.
 // @description:tr Sayfadaki videoları (MP4, WebM, HLS/m3u8, DASH/mpd, MSE/blob) yakalar; ses ve görüntüyü birleştirip tek dosya olarak indirir.
 // @icon         data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Crect%20width='48'%20height='48'%20rx='13'%20fill='%2314171c'/%3E%3Cg%20fill='none'%20stroke='%235fe3b3'%20stroke-width='3.4'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M24%2010v18M16.5%2021l7.5%207.5%207.5-7.5'/%3E%3Cpath%20stroke='%23f4f6f8'%20d='M11.5%2030v2.5a5.5%205.5%200%200%200%205.5%205.5h14a5.5%205.5%200%200%200%205.5-5.5V30'/%3E%3C/g%3E%3C/svg%3E
@@ -4773,6 +4773,7 @@ hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin:2px 8px 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
 .act{display:flex;gap:2px;padding-bottom:2px}.act button{flex:1;padding:5px 6px;border-radius:7px}.act button:hover{background:var(--hov)}
 input[type=checkbox]{accent-color:var(--ac);margin:0}
+input[type=text]{width:100%;border:1px solid var(--edge);border-radius:7px;background:#0004;padding:4px 7px;text-overflow:ellipsis}.fr{padding:3px 3px 5px}
 input[type=number]{width:62px;border:1px solid var(--edge);border-radius:6px;background:#0004;padding:2px 5px}
 select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#23272e;padding:4px 6px}
 .toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) scale(var(--k,1));transform-origin:50% 100%;z-index:2147483647;display:grid;gap:6px;justify-items:center;pointer-events:none}
@@ -4786,8 +4787,38 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
 @media print{.r{display:none}}
 [hidden]{display:none!important}`;
 
+  /**
+   * Menüde elle yazılan adlar. Aynı öğeye başka bir video yüklenince ya da sayfa değişince ad geçersiz olur:
+   * sonraki video öncekinin adını almasın.
+   * @type {WeakMap<any, { text: string, page: string, src: string }>}
+   */
+  const typed = new WeakMap();
+  const MEDIA_EXT = /\.(mp4|m4v|webm|mov|mkv|avi|ts|m4a|mp3|srt)$/i;
+  const titleFor = (it) => safeName(!it || it.page === location.href ? document.title : it.title);
+
+  /** Elle yazılmış ve hâlâ geçerli olan ad; yoksa boş. */
+  function typedName(v) {
+    const x = v && typed.get(v);
+    if (!x) return '';
+    x.src ||= v.currentSrc; // ad, video yüklenmeden yazılmış olabilir
+    if (x.page === location.href && x.src === v.currentSrc) return x.text;
+    typed.delete(v);
+    return '';
+  }
+  /** Boş ya da değişmemiş ad, varsayılana döner. */
+  function rename(v, it, text) {
+    if (text.trim() && text !== titleFor(it)) typed.set(v, { text, page: location.href, src: v.currentSrc });
+    else typed.delete(v);
+  }
+  /** Menüdeki ad kutusunda görünen metin */
+  const shownName = (v, it) => typedName(v) || titleFor(it);
+  /** Dosyanın uzantısız adı. Kalite etiketi yalnızca varsayılan ada eklenir; elle yazılan ad olduğu gibi kullanılır. */
+  function fileName(v, it = null, height = 0) {
+    const own = typedName(v).trim().replace(MEDIA_EXT, '');
+    return own ? safeName(own) : `${titleFor(it)}${height ? ` [${height}p]` : ''}`;
+  }
+
   const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
-  const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
   const noPicker = () =>
     view.toast(
       L(
@@ -4846,10 +4877,10 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
   /**
    * Altyazıları videoyla birlikte indirip MP4'ün içine koyar. Video MP4'e çevrilemezse altyazı
    * ayrı `.srt` olarak kaydedilir; altyazının hatası videoyu durdurmaz.
-   * @param {{ list: any[], all: any[], it: any, opt?: number }} subs
+   * @param {{ list: any[], all: any[], it: any, opt?: number, v?: any }} subs
    */
   async function withEmbedded(task, subs, run) {
-    const { list, all, it, opt } = subs,
+    const { list, all, it, opt, v } = subs,
       texts = [],
       failed = [];
     let used = false;
@@ -4880,7 +4911,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     });
     if (!used) {
       await reading;
-      for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt));
+      for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt, v));
     }
     const names = failed.join(', ');
     task.warn = [
@@ -4899,13 +4930,13 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
   async function download(it, toDisk, el = videoOf(it), subs = null) {
     if (it.type === 'mse')
       return launch(
-        `${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
+        `${fileName(el)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
         toDisk,
         (t, s) => downloadCapture(t, it, s, t.title),
         el,
       );
     if (it.type === 'blob') {
-      saveBlob(it.blob, `${safeName(document.title)}.${extOfMime(it.blob.type) || 'mp4'}`);
+      saveBlob(it.blob, `${fileName(el)}.${extOfMime(it.blob.type) || 'mp4'}`);
       return undefined;
     }
     if (it.type === 'record') {
@@ -4915,7 +4946,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           MediaRecorder.isTypeSupported(m),
         ) || '';
       return launch(
-        `${safeName(document.title)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
+        `${fileName(it.el)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
         toDisk,
         (t, s) => recordElement(t, it.el, s, t.title, mime),
         it.el,
@@ -4928,7 +4959,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         await resolveItem(it);
         if (isLive(it))
           return launch(
-            `${titleFor(it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
+            `${fileName(el, it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
             toDisk,
             (t, s) => downloadLive(t, it.url, s, t.title, it.referer, it.ctype),
             el,
@@ -4938,7 +4969,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         await resolveItem(it);
         e = extOfMime(it.ctype) || 'mp4';
       }
-      return launch(`${titleFor(it)}.${e}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer), el);
+      return launch(`${fileName(el, it)}.${e}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer), el);
     }
     if (it.state !== 'ok') {
       await resolveItem(it);
@@ -4955,7 +4986,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const o = it.opts[it.opt];
     const listed = items.get(it.key);
     if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
-    const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
+    const name = `${fileName(el, it, o.h)}.${o.audioOnly ? 'm4a' : 'mp4'}`;
     const run = async (t, s, embed) => {
       const sources = await buildSources(it),
         old = sources.map(({ key, segs }) => ({ key, segs }));
@@ -4972,12 +5003,12 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
   }
   /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
-  function subName(sub, it, all, opt) {
+  function subName(sub, it, all, opt, v) {
     const h = it?.opts?.[opt]?.h,
       lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
     const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
     const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
-    return `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+    return `${fileName(v, it, h)}${tail ? `.${tail}` : ''}.srt`;
   }
   /** Birden çok dosya tek klasöre yazılır. Vazgeçilirse null, klasör seçilemiyorsa false. */
   async function pickFolder() {
@@ -4997,7 +5028,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     let last;
     for (const sub of list) {
       const run = (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it);
-      last = await launch(subName(sub, it, all, opt), dest, run, side ? null : el, side || list.length > 1);
+      last = await launch(subName(sub, it, all, opt, el), dest, run, side ? null : el, side || list.length > 1);
       if (last?.status === 'err') failed.push(`${subLabel(sub)} (${last.note})`);
       if (last?.status === 'cancel') break;
     }
@@ -5015,7 +5046,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     const list = all(),
       want = pickSubs(list, v);
     if (!want.length) return run(settings.askWhere);
-    if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
+    if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt, v });
     const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
     if (dest === null) return undefined;
     const main = run(dest);
@@ -5025,17 +5056,12 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
   /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
   function recordCapture(cap, el = cap.video()) {
     const audio = !cap.mimes.some((m) => /^video/.test(m));
-    return launch(
-      `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
-      settings.askWhere,
-      (t, s) => downloadCapture(t, cap, s, t.title, true),
-      el,
-    );
+    return launch(`${fileName(el)}.${audio ? 'm4a' : 'mp4'}`, settings.askWhere, (t, s) => downloadCapture(t, cap, s, t.title, true), el);
   }
   function grabAll(cap, el = cap.video(), toDisk = settings.askWhere, subs = null) {
     const audio = !cap.mimes.some((m) => /^video/.test(m));
     return launch(
-      `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
+      `${fileName(el)}.${audio ? 'm4a' : 'mp4'}`,
       toDisk,
       async (t, s) => {
         const run = async (embed) => {
@@ -5214,7 +5240,8 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       identify(subs.sure, it?.referer);
       const auds = it?.opts ? audiosFor(it) : [],
         aud = pickAudio(it || {}, auds),
-        picked = subChoice(subs.sure, v);
+        picked = subChoice(subs.sure, v),
+        named = !it?.drm && !cap?.drm && !!(it?.opts || /^(direct|blob)$/.test(it?.type) || (!busy && (cap || rec)));
       this.fill(
         el,
         [
@@ -5235,6 +5262,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         ].join('|'),
         () => {
           const out = [];
+          if (named) out.push(this.nameRow(v, it));
           // Seçimler, onları kullanan indirme satırlarının üstünde durur.
           if (!it?.drm && !cap?.drm) {
             const name = (a) => join(audioLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
@@ -5274,7 +5302,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
                   ),
                 ),
               );
-            if (out.length) out.push(h('hr', {}));
+            if (out.length > +named) out.push(h('hr', {}));
           }
           if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
           else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
@@ -5342,6 +5370,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
           return out;
         },
       );
+      this.syncName(el, v, it);
       this.refresh(el);
     },
   };
@@ -5945,11 +5974,19 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
       if (el._sig === sig) return;
       const active = el.getRootNode().activeElement,
         focused = el.contains(active),
-        name = focused && active.getAttribute('aria-label');
+        name = focused && active.getAttribute('aria-label'),
+        typing = focused && active.type === 'text' && [active.value, active.selectionStart, active.selectionEnd];
       el._sig = sig;
       el.replaceChildren(...build().flat().filter(Boolean));
       const next = [...el.querySelectorAll('button,select,input')];
-      if (focused) (next.find((x) => name && x.getAttribute('aria-label') === name) || next[0])?.focus({ preventScroll: true });
+      if (!focused) return;
+      const same = next.find((x) => name && x.getAttribute('aria-label') === name);
+      if (same && typing) {
+        same.value = typing[0];
+        same.setSelectionRange(typing[1], typing[2]);
+      }
+      // Eşi yoksa ilk düğme ya da seçim; ad kutusu kendiliğinden yazmaya açılmasın.
+      (same || next.find((x) => x.type !== 'text'))?.focus({ preventScroll: true });
     },
     /** Beklenmeyen hata sessizce kaybolmasın: kullanıcıya göster, ayrıntıyı konsola yaz. */
     async guard(run) {
@@ -6133,6 +6170,27 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         ),
       ];
     },
+    /** İnecek dosyanın adı; dokunulmazsa sayfanın başlığı kullanılır. */
+    nameRow(v, it) {
+      const box = h('input', {
+        type: 'text',
+        className: 'fn',
+        value: shownName(v, it),
+        title: L('Dosya adı — değiştirmek için tıkla', 'File name. Click to change it'),
+        'aria-label': L('Dosya adı', 'File name'),
+        spellcheck: false,
+        autocomplete: 'off',
+        enterKeyHint: 'done',
+        oninput: () => rename(v, it, box.value),
+      });
+      return h('div', { className: 'fr' }, box);
+    },
+    /** Yazılmıyorken kutu, geçerli adı gösterir: ad silinmiş ya da sayfanın başlığı değişmiş olabilir. */
+    syncName(el, v, it) {
+      const box = el.querySelector('.fn'),
+        name = shownName(v, it);
+      if (box && box !== this.root.activeElement && box.value !== name) box.value = name;
+    },
     /** Etiketli seçim kutusu; `list`: [değer, metin] çiftleri */
     choice(label, list, value, onpick) {
       const box = h(
@@ -6231,6 +6289,33 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
         if (!this.host.isConnected) document.documentElement.append(this.host); // SPA'lar gövdeyi silebilir
         if (this.menuFor || this.dockOpen || tasks.some((t) => t.active)) this.render();
       }, 500);
+    },
+    /**
+     * Oynatıcılar kısayollarını (boşluk, F, M) olay sayfaya inerken de yakalayabilir. Ad yazılırken tuşlar
+     * sayfaya hiç ulaşmaz; kendi dinleyicilerimiz de çalışmayacağından Escape ve Enter burada işlenir.
+     */
+    guardTyping() {
+      let held = ''; // basılıyken odağı kutudan ayıran tuşun bırakılışı da sayfaya gitmez
+      for (const ev of ['keydown', 'keyup', 'keypress'])
+        W.addEventListener(
+          ev,
+          (e) => {
+            const box = this.ready && e.target === this.host && this.root.activeElement;
+            const late = ev === 'keyup' && e.key === held;
+            if (ev === 'keyup') held = '';
+            if (!late && box?.type !== 'text') return;
+            e.stopImmediatePropagation();
+            if (ev === 'keydown') held = e.key;
+            if (ev !== 'keydown' || e.isComposing) return;
+            if (e.key === 'Escape') this.escape();
+            // Ad bitti: odak ilk indirme satırına geçer, ikinci Enter indirir.
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              box.closest('.menu,.sub').querySelector('button.i')?.focus();
+            }
+          },
+          true,
+        );
     },
     /**
      * Menünün dışına tıklanınca kapatır. Tıklama her zaman görülmez: tarayıcının oynatma çubuğu onu sayfaya
@@ -6463,6 +6548,7 @@ select{width:100%;border:1px solid var(--edge);border-radius:7px;background:#232
     new MutationObserver(scheduleScan).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     ui.keepHover();
     ui.watchOutside();
+    ui.guardTyping();
     listenLeave(() => ui.leave());
     checkUpdate();
     document.addEventListener('visibilitychange', () => checkUpdate());

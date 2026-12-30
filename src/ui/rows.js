@@ -4,6 +4,7 @@ import { tasks } from '../core/tasks.js';
 import { extOf, fmtSize, fmtTime } from '../core/util.js';
 import { LIMITS, clampSetting, saveSetting, setDisabled, settings } from '../settings.js';
 import { isLive, itemOf } from '../items.js';
+import { rename, shownName } from '../names.js';
 import { h, resOf, shellQuote } from './dom.js';
 import { installUpdate, newVersion } from '../update.js';
 
@@ -36,11 +37,19 @@ export const rows = {
     if (el._sig === sig) return;
     const active = el.getRootNode().activeElement,
       focused = el.contains(active),
-      name = focused && active.getAttribute('aria-label');
+      name = focused && active.getAttribute('aria-label'),
+      typing = focused && active.type === 'text' && [active.value, active.selectionStart, active.selectionEnd];
     el._sig = sig;
     el.replaceChildren(...build().flat().filter(Boolean));
     const next = [...el.querySelectorAll('button,select,input')];
-    if (focused) (next.find((x) => name && x.getAttribute('aria-label') === name) || next[0])?.focus({ preventScroll: true });
+    if (!focused) return;
+    const same = next.find((x) => name && x.getAttribute('aria-label') === name);
+    if (same && typing) {
+      same.value = typing[0];
+      same.setSelectionRange(typing[1], typing[2]);
+    }
+    // Eşi yoksa ilk düğme ya da seçim; ad kutusu kendiliğinden yazmaya açılmasın.
+    (same || next.find((x) => x.type !== 'text'))?.focus({ preventScroll: true });
   },
   /** Beklenmeyen hata sessizce kaybolmasın: kullanıcıya göster, ayrıntıyı konsola yaz. */
   async guard(run) {
@@ -223,6 +232,27 @@ export const rows = {
         () => L('Tampermonkey menüsünden yeniden açılır', 'Turn it back on from the Tampermonkey menu'),
       ),
     ];
+  },
+  /** İnecek dosyanın adı; dokunulmazsa sayfanın başlığı kullanılır. */
+  nameRow(v, it) {
+    const box = h('input', {
+      type: 'text',
+      className: 'fn',
+      value: shownName(v, it),
+      title: L('Dosya adı — değiştirmek için tıkla', 'File name. Click to change it'),
+      'aria-label': L('Dosya adı', 'File name'),
+      spellcheck: false,
+      autocomplete: 'off',
+      enterKeyHint: 'done',
+      oninput: () => rename(v, it, box.value),
+    });
+    return h('div', { className: 'fr' }, box);
+  },
+  /** Yazılmıyorken kutu, geçerli adı gösterir: ad silinmiş ya da sayfanın başlığı değişmiş olabilir. */
+  syncName(el, v, it) {
+    const box = el.querySelector('.fn'),
+      name = shownName(v, it);
+    if (box && box !== this.root.activeElement && box.value !== name) box.value = name;
   },
   /** Etiketli seçim kutusu; `list`: [değer, metin] çiftleri */
   choice(label, list, value, onpick) {

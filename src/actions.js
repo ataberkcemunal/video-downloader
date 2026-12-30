@@ -20,12 +20,12 @@ import {
   streamItem,
   videoOf,
 } from './items.js';
+import { fileName } from './names.js';
 import { recordItems, scanDom, scanScripts } from './scan.js';
 import { settings } from './settings.js';
 import { downloadSub, identify, readSub, saveSrt, pickSubs, subLabel, subsFor, unread } from './subtitles.js';
 
 const AUDIO_EXT = /^(mp3|m4a|ogg|opus|wav|flac|aac)$/;
-const titleFor = (it) => safeName(it.page === location.href ? document.title : it.title);
 const noPicker = () =>
   view.toast(
     L(
@@ -84,10 +84,10 @@ async function launch(name, toDisk, run, el, side = false) {
 /**
  * Altyazıları videoyla birlikte indirip MP4'ün içine koyar. Video MP4'e çevrilemezse altyazı
  * ayrı `.srt` olarak kaydedilir; altyazının hatası videoyu durdurmaz.
- * @param {{ list: any[], all: any[], it: any, opt?: number }} subs
+ * @param {{ list: any[], all: any[], it: any, opt?: number, v?: any }} subs
  */
 async function withEmbedded(task, subs, run) {
-  const { list, all, it, opt } = subs,
+  const { list, all, it, opt, v } = subs,
     texts = [],
     failed = [];
   let used = false;
@@ -118,7 +118,7 @@ async function withEmbedded(task, subs, run) {
   });
   if (!used) {
     await reading;
-    for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt));
+    for (const x of texts) if (x) await saveSrt(x.cues, new BlobSink(), subName(x.sub, it, all, opt, v));
   }
   const names = failed.join(', ');
   task.warn = [
@@ -137,13 +137,13 @@ async function withEmbedded(task, subs, run) {
 export async function download(it, toDisk, el = videoOf(it), subs = null) {
   if (it.type === 'mse')
     return launch(
-      `${safeName(document.title)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
+      `${fileName(el)}.${it.mimes.some((m) => /^video/.test(m)) ? 'mp4' : 'm4a'}`,
       toDisk,
       (t, s) => downloadCapture(t, it, s, t.title),
       el,
     );
   if (it.type === 'blob') {
-    saveBlob(it.blob, `${safeName(document.title)}.${extOfMime(it.blob.type) || 'mp4'}`);
+    saveBlob(it.blob, `${fileName(el)}.${extOfMime(it.blob.type) || 'mp4'}`);
     return undefined;
   }
   if (it.type === 'record') {
@@ -153,7 +153,7 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
         MediaRecorder.isTypeSupported(m),
       ) || '';
     return launch(
-      `${safeName(document.title)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
+      `${fileName(it.el)}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
       toDisk,
       (t, s) => recordElement(t, it.el, s, t.title, mime),
       it.el,
@@ -166,7 +166,7 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
       await resolveItem(it);
       if (isLive(it))
         return launch(
-          `${titleFor(it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
+          `${fileName(el, it)}.${/^audio/.test(it.ctype) ? 'm4a' : 'mp4'}`,
           toDisk,
           (t, s) => downloadLive(t, it.url, s, t.title, it.referer, it.ctype),
           el,
@@ -176,7 +176,7 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
       await resolveItem(it);
       e = extOfMime(it.ctype) || 'mp4';
     }
-    return launch(`${titleFor(it)}.${e}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer), el);
+    return launch(`${fileName(el, it)}.${e}`, toDisk, (t, s) => downloadDirect(t, it.url, s, t.title, it.referer), el);
   }
   if (it.state !== 'ok') {
     await resolveItem(it);
@@ -193,7 +193,7 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
   const o = it.opts[it.opt];
   const listed = items.get(it.key);
   if (listed && !o.audioOnly) listed.lastOpt = it.opt; // altyazı, inen videonun adını alır
-  const name = `${titleFor(it)}${o.h ? ` [${o.h}p]` : ''}.${o.audioOnly ? 'm4a' : 'mp4'}`;
+  const name = `${fileName(el, it, o.h)}.${o.audioOnly ? 'm4a' : 'mp4'}`;
   const run = async (t, s, embed) => {
     const sources = await buildSources(it),
       old = sources.map(({ key, segs }) => ({ key, segs }));
@@ -210,12 +210,12 @@ export async function download(it, toDisk, el = videoOf(it), subs = null) {
   return launch(name, toDisk, (t, s) => (subs ? withEmbedded(t, subs, (embed) => run(t, s, embed)) : run(t, s)), el);
 }
 /** Altyazı videoyla aynı adı alır: "Film [1080p].tr.srt". Oynatıcılar adı eşleşen dosyayı kendiliğinden açar. */
-function subName(sub, it, all, opt) {
+function subName(sub, it, all, opt, v) {
   const h = it?.opts?.[opt]?.h,
     lang = sub.lang || (all.length > 1 ? safeName(subLabel(sub)) : '');
   const twin = sub.lang && all.some((s) => s !== sub && s.lang === sub.lang);
   const tail = [lang, twin && sub.name ? safeName(sub.name) : '', sub.forced ? 'forced' : ''].filter(Boolean).join('.');
-  return `${it ? titleFor(it) : safeName(document.title)}${h ? ` [${h}p]` : ''}${tail ? `.${tail}` : ''}.srt`;
+  return `${fileName(v, it, h)}${tail ? `.${tail}` : ''}.srt`;
 }
 /** Birden çok dosya tek klasöre yazılır. Vazgeçilirse null, klasör seçilemiyorsa false. */
 async function pickFolder() {
@@ -235,7 +235,7 @@ export async function downloadSubs(list, it, el, all = list, dest = undefined, o
   let last;
   for (const sub of list) {
     const run = (t, s) => downloadSub(t, sub, s, t.title, it?.referer || location.href, it);
-    last = await launch(subName(sub, it, all, opt), dest, run, side ? null : el, side || list.length > 1);
+    last = await launch(subName(sub, it, all, opt, el), dest, run, side ? null : el, side || list.length > 1);
     if (last?.status === 'err') failed.push(`${subLabel(sub)} (${last.note})`);
     if (last?.status === 'cancel') break;
   }
@@ -253,7 +253,7 @@ export async function withSubs(it, v, run, opt = it?.opt) {
   const list = all(),
     want = pickSubs(list, v);
   if (!want.length) return run(settings.askWhere);
-  if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt });
+  if (settings.subsInside && canEmbed(it)) return run(settings.askWhere, { list: want, all: list, it, opt, v });
   const dest = settings.askWhere && it?.type !== 'blob' && (await pickFolder());
   if (dest === null) return undefined;
   const main = run(dest);
@@ -263,17 +263,12 @@ export async function withSubs(it, v, run, opt = it?.opt) {
 /** Süresi belirsiz oynatıcı akışını, yakalanmış kısımla birlikte kullanıcı bitirene dek kaydeder. */
 export function recordCapture(cap, el = cap.video()) {
   const audio = !cap.mimes.some((m) => /^video/.test(m));
-  return launch(
-    `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
-    settings.askWhere,
-    (t, s) => downloadCapture(t, cap, s, t.title, true),
-    el,
-  );
+  return launch(`${fileName(el)}.${audio ? 'm4a' : 'mp4'}`, settings.askWhere, (t, s) => downloadCapture(t, cap, s, t.title, true), el);
 }
 export function grabAll(cap, el = cap.video(), toDisk = settings.askWhere, subs = null) {
   const audio = !cap.mimes.some((m) => /^video/.test(m));
   return launch(
-    `${safeName(document.title)}.${audio ? 'm4a' : 'mp4'}`,
+    `${fileName(el)}.${audio ? 'm4a' : 'mp4'}`,
     toDisk,
     async (t, s) => {
       const run = async (embed) => {

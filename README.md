@@ -21,6 +21,7 @@ The interface is in Turkish when the browser language is Turkish, and in English
 
 - **Download:** hover over a video and click the download icon. Point at the icon to see what you will get, such as “1080p · ~450 MB · Turkish subtitles”. The ring shows progress.
 - **Choose a quality:** click the arrow next to the icon. While a download is running, the same menu shows its speed, **Pause** and **Cancel**.
+- **Rename the file:** click the name at the top of the menu and type a new one before you download. If you leave it alone, the page title is used. Separate subtitle files get the same name. It also works in embedded players, where **Ask where to save** may not be available.
 - **Record a live stream:** live videos show a record icon instead. Click it to start and click again to finish, or choose **Finish and save** from the menu. The corner shows the time and size so far. If the stream stops, the recording is finished and saved by itself.
 - **Audio and subtitles:** choose them at the top of the same menu. The download icon uses the same choices, and the languages are remembered for the next videos. Until you choose, you get the audio playing in the player and no subtitles. Subtitles go inside the video when possible, otherwise next to it as `.srt` files with the same name; **Subtitles only** saves them without the video.
 - **Put inside the video:** on by default; appears when a subtitle is chosen on an HLS or DASH video. You get one MP4 with subtitles you can turn on or off in players such as VLC or mpv. Some TVs and browsers don’t show them; turn it off for those.
@@ -75,6 +76,7 @@ The source is split into modules in `src/`. Rollup bundles them into [`src/video
 | `src/hooks.js`, `src/scan.js`, `src/frames.js`, `src/capture.js` | Finding videos: network, DOM, iframes, Media Source |
 | `src/items.js`, `src/actions.js`, `src/download.js` | Matching videos to streams and downloading them |
 | `src/subtitles.js` | Finding and saving subtitles |
+| `src/names.js` | File names, including ones typed in the menu |
 | `src/manifest/`, `src/media/` | HLS and DASH parsers, demuxers, subtitle formats and the MP4 writer |
 | `src/core/` | Requests, tasks, file output, shared helpers |
 | `src/ui/` | Button, menu and panel |

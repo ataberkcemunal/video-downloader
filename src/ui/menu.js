@@ -98,7 +98,8 @@ export const menu = {
     identify(subs.sure, it?.referer);
     const auds = it?.opts ? audiosFor(it) : [],
       aud = pickAudio(it || {}, auds),
-      picked = subChoice(subs.sure, v);
+      picked = subChoice(subs.sure, v),
+      named = !it?.drm && !cap?.drm && !!(it?.opts || /^(direct|blob)$/.test(it?.type) || (!busy && (cap || rec)));
     this.fill(
       el,
       [
@@ -119,6 +120,7 @@ export const menu = {
       ].join('|'),
       () => {
         const out = [];
+        if (named) out.push(this.nameRow(v, it));
         // Seçimler, onları kullanan indirme satırlarının üstünde durur.
         if (!it?.drm && !cap?.drm) {
           const name = (a) => join(audioLabel(a, a.rate ? '' : L('Ses', 'Audio')), a.rate);
@@ -158,7 +160,7 @@ export const menu = {
                 ),
               ),
             );
-          if (out.length) out.push(h('hr', {}));
+          if (out.length > +named) out.push(h('hr', {}));
         }
         if (it?.drm || cap?.drm) out.push(this.note(new DrmError().message, true));
         else if (it && (it.opts || it.type === 'direct' || it.type === 'blob')) out.push(...this.options(it, v));
@@ -226,6 +228,7 @@ export const menu = {
         return out;
       },
     );
+    this.syncName(el, v, it);
     this.refresh(el);
   },
 };
